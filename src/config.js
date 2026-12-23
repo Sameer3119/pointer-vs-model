@@ -1,0 +1,189 @@
+// Central configuration — all timings, thresholds, flags, and reaction tuning live here.
+
+export const FEATURES = {
+  loadExtraClips: false,        // load Dodging, Goalkeeper Catch, Kick, Swing, Aim, Look Over Shoulder, Standing Up
+  enableTurn180: true,          // play Running Turn 180.fbx when running into a side or corner
+  enableChangeDirection: true,  // play Change Direction.fbx on sharp reversal while running
+  enableTired: true,            // play Running Tired.fbx when cursor stays far away
+  enableDrunkRun: true,         // play Drunk Running Left Turn.fbx after 5s continuous running
+  enableFight: true,            // play Jab Cross.fbx when cursor stays still near him
+  enableIdleLaugh: true,        // play Laughing.fbx after 3s idle
+  enableClickCatch: false,      // single click -> run to spot, then Goalkeeper Catch
+  enableDoubleClickKick: false, // double click -> run short, face spot, then Drop Kick
+  enableHoldSwing: false,       // left mouse held -> Swinging
+  enableRightClickAim: false,   // right click -> stop & Rifle Aiming Idle
+  enableDodge: false,           // fast cursor rush -> Dodging
+  enableLookOverShoulder: false,// cursor above/behind -> Look Over Shoulder
+  enableIdleCrumble: false      // disabled — replaced by Idle Laughing.fbx
+};
+
+export const STAGE = {
+  heightFraction: 0.30,   // character height as fraction of visible viewport height
+  maxWidthFraction: 0.58, // portrait safeguard so character stays framed with running room
+  introDurationSec: 8.0,  // scattered-screen particle gather duration
+  cameraFovDeg: 40,
+  cameraZ: 6.2,
+  bgHex: 0x05060a
+};
+
+export const PERFORMANCE = {
+  desktopMaxDpr: 2.0,
+  mobileMaxDpr: 1.5,
+  weakMaxDpr: 1.25,
+  minDynamicDpr: 1.0,
+  weakDrawScale: 0.72,      // applied only on weaker GPUs / low-memory devices
+  lowFpsThreshold: 26,      // step down resolution/draw range if sustained below this
+  lowFpsWindowSec: 3.0,     // seconds of sustained low FPS before adapting down
+  minDrawScale: 0.55        // floor for adaptive runtime draw scaling (keeps silhouette clear)
+};
+
+export const TRANSITIONS = {
+  idleToRun: 0.25,
+  runToIdle: 0.35,
+  runToTurn: 0.12,
+  turnToRun: 0.15,
+  changeDir: 0.15,
+  default: 0.25
+};
+
+export const EDGE_MARGIN = {
+  x: 0.62,           // wider fraction of charHeight kept clear on left/right edges
+  y: 0.68,           // wider fraction of charHeight kept clear on top/bottom edges
+  turnBuffer: 0.18,  // inward distance past edge to leave margin and re-arm turn180
+  returnDist: 1.2,   // fraction of charHeight to run back after 180 turn before following cursor
+  turnCrossfade: 0.12
+};
+
+export const FOLLOW = {
+  stopPx: 10,              // stop when chest is within this many screen pixels of cursor
+  startPx: 30,             // start running again beyond this many screen pixels
+  slowDownRadiusPx: 110,   // smooth arrival deceleration distance (screen pixels)
+  accelNear: 12.0,         // braking/acceleration rate near cursor
+  accelFar: 13.5,          // acceleration rate while travelling (~98% full speed in 0.3s)
+  speedSlope: 4.5,         // arrival speed slope (world units/s per world unit)
+  maxSpeedMult: 3.64,      // ~40% faster run speed multiplier of charHeight (2.6 * 1.4)
+  turnSpeed: 12.0,         // smooth yaw turning responsiveness
+  chestOffsetFallback: 0.24 // fallback normalized Spine2 height offset if bone missing
+};
+
+export const CHANGE_DIRECTION = {
+  angleDeg: 135,            // trigger when angle between move dir and cursor dir exceeds this (deg)
+  windowSec: 0.25,          // direction change window (seconds)
+  minSpeedMult: 0.45,       // minimum current speed as fraction of maxRunSpeed to trigger
+  minDistPx: 90,            // minimum cursor distance from chest (screen pixels) to trigger
+  cooldownSec: 1.0,         // cooldown between change-direction plays (seconds)
+  startTime: 0.55,          // trimmed start: plant entering the cut (seconds)
+  turnStartTime: 1.05,      // clip time when turn begins and acceleration toward cursor starts
+  endTime: 1.75,            // trimmed end exiting the turn (seconds)
+  timeScale: 1.5,           // (1.75 - 0.55) / 1.5 = 0.80s total state duration
+  decelSec: 0.2,            // decelerate to zero within 0.2s on start
+  crossfade: 0.2,           // start crossfading to Running 0.2s before trimmed end
+  runMatchTime: 0.12,       // Running.fbx start frame matching leading left foot pose
+  minExitRunTimeScale: 0.7, // minimum Running timeScale when exiting changeDir
+  lookFadeInSec: 0.4        // fade head/chest tracking weight back in after changeDir
+};
+
+export const TIRED = {
+  enterWidthFrac: 0.50,  // enter tired when cursor distance exceeds 50% of screen width
+  exitWidthFrac: 0.30,   // return to run when cursor distance drops below 30% of screen width
+  enterDelaySec: 0.5,    // must stay beyond enterWidthFrac for > 0.5s
+  speedMult: 0.5,        // tired movement speed as fraction of maxRunSpeed
+  speedEaseRate: 6.0,    // smooth easing rate between run and tired speeds
+  crossfade: 0.35,       // crossfade duration into/out of tired state (seconds)
+  minTimeScale: 0.55,
+  maxTimeScale: 1.5
+};
+
+export const DRUNK = {
+  delaySec: 5.0,        // accumulated running time before switching to drunk run (seconds)
+  idleResetSec: 1.0,    // continuous idle time required to reset runTime back to 0 (seconds)
+  speedMult: 0.70,      // drunk movement speed as fraction of maxRunSpeed
+  weaveAmp: 0.36,       // side-to-side weave amplitude relative to forward travel
+  weaveFreqHz: 1.15,    // weave oscillation frequency (Hz)
+  crossfade: 0.4,       // crossfade duration into/out of drunk run (seconds)
+  minTimeScale: 0.55,
+  maxTimeScale: 2.2
+};
+
+export const FIGHT = {
+  enterPx: 60,            // cursor must be within ~60px of his body to start fighting
+  exitPx: 90,             // stop fighting beyond ~90px from his body (prevents flicker)
+  settleDelaySec: 0.5,    // cursor must stay still for 0.5s after moving near him while idle
+  stillMovePx: 8,         // movement above this counts as moving (stops fight / resets settle timer)
+  crossfade: 0.2,         // crossfade into/out of Jab Cross.fbx (seconds)
+  upperPitchMaxDeg: 22,   // max upper-body tilt up/down toward cursor height
+  upperPitchRate: 9.0     // smooth damping rate for upper-body tilt
+};
+
+export const IDLE_LAUGH = {
+  delaySec: 3.0,        // idle time before turning front and playing Laughing.fbx
+  crossfade: 0.3,       // crossfade duration into and out of Laughing.fbx (seconds)
+  lookFadeInSec: 0.4    // fade head/chest tracking weight back in afterwards
+};
+
+export const PROCEDURAL = {
+  chestLookShare: 0.36,       // fraction of cursor gaze shared by chest (Spine1 + Spine2)
+  chestMaxYawDeg: 20,
+  chestMaxPitchDeg: 10,
+  chestMaxRateDegPerSec: 110, // max chest tracking angular speed (deg/s)
+  headMaxYawDeg: 48,
+  headMaxPitchDeg: 26,
+  headMaxRateDegPerSec: 180,  // max head tracking angular speed (deg/s)
+  headLookDepthFrac: 1.45,    // virtual forward Z depth when facing camera
+  headNeckShare: 0.40,
+  headHeadShare: 0.60,
+  headDamp: 10.0,
+  lookBlendRate: 6.0,
+  runForwardLeanDeg: 10.5,    // forward torso pitch at full running speed
+  runBankMaxDeg: 7.0,         // lateral torso bank into turns
+  runBankTurnGain: 0.032,
+  runLeanDamp: 8.5,
+  breathFreqHz: 0.28,         // relaxed resting breath (~17 breaths/min)
+  breathBlendRate: 4.0,
+  breathChestPitchDeg: 2.2,
+  breathSpinePitchDeg: 1.2,
+  breathShoulderLiftDeg: 1.5
+};
+
+export const FLINCH = {
+  nearHeightFrac: 0.72,  // click distance threshold around torso/head (fraction of charHeight)
+  durationSec: 0.42,
+  backPitchDeg: 14,
+  sideSwayDeg: 8,
+  headDuckDeg: 11,
+  shoulderLiftDeg: 7
+};
+
+export const LAUGH = {
+  minSpeedPx: 520,        // minimum horizontal cursor speed (px/s) counted as shaking
+  reversalWindowSec: 0.7, // window to accumulate direction flips
+  minReversals: 3,        // flips required to trigger laugh shake
+  durationSec: 1.25,
+  cooldownSec: 1.5,
+  freqHz: 7.5,
+  chestPitchDeg: 4.8,
+  headTiltBackDeg: 9.0,
+  headPitchDeg: 7.0,
+  headRollDeg: 4.5,
+  shoulderBounceDeg: 3.8
+};
+
+export const CRUMBLE = {
+  idleSec: 10.0,             // inactivity duration before particles crumble to the floor
+  fallRate: 1.7,             // exponential ease rate toward floor
+  reformRate: 3.2,           // exponential ease rate reforming back into standing rig
+  moveResumeThreshold: 0.28  // stay idle while reforming until crumble drops below this
+};
+
+export const PARTICLES = {
+  desktopBudget: 24000,      // surface particle count on desktop (tuned for steady 60fps)
+  mobileBudget: 12000,       // surface particle count on mobile
+  ambientDesktop: 2000,      // background dust count on desktop
+  ambientMobile: 900,        // background dust count on mobile
+  pointBaseMin: 1.30,        // slightly larger base point size
+  pointBaseRange: 1.10,      // variation range
+  pointSizeScale: 6.1,       // world-distance point scale multiplier
+  pointSizeMin: 1.4,
+  pointSizeMax: 9.8,
+  softnessFalloff: 11.5      // softer gaussian radial falloff for round smooth dots
+};

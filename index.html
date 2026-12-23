@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05060a" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Interactive GPU-skinned Mixamo particle humanoid running in real time with WebGL." />
+  <meta property="og:title" content="Particle Human" />
+  <meta property="og:description" content="Interactive GPU-skinned particle humanoid that runs, reacts, fights, and breathes with your cursor or touch." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Particle Human" />
+  <meta name="twitter:description" content="Interactive GPU-skinned particle humanoid in WebGL." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Particle Human</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: #05060a;
+      color: #dce7f5;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    canvas {
+      display: block;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      outline: none;
+    }
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding:
+        max(24px, env(safe-area-inset-top))
+        max(24px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom))
+        max(24px, env(safe-area-inset-left));
+      background: #05060a;
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+    }
+    #loader.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .loader-title {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: rgba(220, 231, 245, 0.88);
+    }
+    .loader-track {
+      width: min(240px, 72vw);
+      height: 2px;
+      border-radius: 999px;
+      background: rgba(220, 231, 245, 0.14);
+      overflow: hidden;
+    }
+    .loader-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #6e86ab 0%, #e9f2ff 100%);
+      transition: width 0.18s ease-out;
+    }
+    .loader-meta {
+      font-size: 12px;
+      color: rgba(220, 231, 245, 0.56);
+      font-variant-numeric: tabular-nums;
+      min-height: 1.4em;
+      text-align: center;
+    }
+    .status-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding:
+        max(24px, env(safe-area-inset-top))
+        max(24px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom))
+        max(24px, env(safe-area-inset-left));
+      background: rgba(5, 6, 10, 0.94);
+      color: #dce7f5;
+      text-align: center;
+    }
+    .status-overlay.is-visible {
+      display: flex;
+    }
+    .status-overlay h1 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .status-overlay p {
+      max-width: 420px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: rgba(220, 231, 245, 0.72);
+    }
+    .status-btn {
+      margin-top: 6px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(220, 231, 245, 0.28);
+      background: rgba(220, 231, 245, 0.08);
+      color: #e9f2ff;
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .status-btn:hover {
+      background: rgba(220, 231, 245, 0.16);
+    }
+    .debug-hud {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      z-index: 10;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: rgba(5, 6, 10, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #dce7f5;
+      font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      pointer-events: none;
+      white-space: pre;
+      max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    noscript p {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: #05060a;
+      color: #dce7f5;
+      text-align: center;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loader" role="status" aria-live="polite" aria-label="Loading Particle Human">
+    <div class="loader-title">Particle Human</div>
+    <div class="loader-track" aria-hidden="true">
+      <div class="loader-fill" id="loader-fill"></div>
+    </div>
+    <div class="loader-meta" id="loader-meta">Preparing WebGL…</div>
+  </div>
+  <div id="status-overlay" class="status-overlay" role="alert" aria-live="assertive">
+    <h1 id="status-title">Unable to start graphics</h1>
+    <p id="status-message">Please try refreshing the page or opening it in a modern browser with WebGL enabled.</p>
+    <button id="status-retry" class="status-btn" type="button">Reload</button>
+  </div>
+  <noscript>
+    <p>Particle Human requires JavaScript and WebGL to run. Please enable JavaScript and reload this page.</p>
+  </noscript>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
