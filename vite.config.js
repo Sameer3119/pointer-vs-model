@@ -33,8 +33,9 @@ function computeAssetVersions() {
 function modelsAssetPlugin() {
   const serveModels = (req, res, next) => {
     const rawUrl = (req.url || '').split('?')[0];
-    if (!rawUrl.startsWith('/models/')) return next();
-    const relName = decodeURIComponent(rawUrl.slice('/models/'.length));
+    const modelsIdx = rawUrl.indexOf('/models/');
+    if (modelsIdx < 0) return next();
+    const relName = decodeURIComponent(rawUrl.slice(modelsIdx + '/models/'.length));
     const safeName = path.basename(relName);
     const full = path.join(MODELS_DIR, safeName);
     if (!full.startsWith(MODELS_DIR) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
@@ -70,7 +71,7 @@ function modelsAssetPlugin() {
 }
 
 export default defineConfig({
-  base: '/',
+  base: '/pointer-vs-model/',
   publicDir: 'public',
   plugins: [modelsAssetPlugin()],
   define: {
