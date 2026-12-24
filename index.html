@@ -190,7 +190,7 @@
     }
     .debug-hud {
       position: fixed;
-      top: max(12px, env(safe-area-inset-top));
+      top: calc(max(12px, env(safe-area-inset-top)) + 52px);
       left: max(12px, env(safe-area-inset-left));
       z-index: 10;
       padding: 6px 10px;
@@ -204,6 +204,149 @@
       max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .manual-toggle-btn {
+      position: absolute;
+      top: max(12px, var(--safe-top, env(safe-area-inset-top)));
+      left: max(12px, var(--safe-left, env(safe-area-inset-left)));
+      z-index: 20;
+      min-height: 44px;
+      min-width: 82px;
+      padding: 0 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      border: 1px solid rgba(60, 242, 255, 0.72);
+      background: rgba(5, 6, 10, 0.62);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #e4fbff;
+      font: 500 13px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      letter-spacing: 0.04em;
+      box-shadow: 0 0 14px rgba(0, 229, 255, 0.18);
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .manual-toggle-btn:hover,
+    .manual-toggle-btn:focus-visible {
+      background: rgba(0, 229, 255, 0.14);
+      border-color: rgba(110, 248, 255, 0.95);
+      box-shadow: 0 0 18px rgba(0, 229, 255, 0.34);
+      outline: none;
+    }
+    .manual-toggle-btn.is-hidden {
+      display: none;
+    }
+    #touch-ball.is-manual-open {
+      display: none !important;
+    }
+    #manual-panel {
+      position: absolute;
+      inset: 0;
+      z-index: 25;
+      display: none;
+      flex-direction: column;
+      background: rgba(5, 6, 10, 0.96);
+      color: #dce7f5;
+      touch-action: pan-y;
+    }
+    #manual-panel.is-open {
+      display: flex;
+    }
+    .manual-header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding:
+        max(12px, var(--safe-top, env(safe-area-inset-top)))
+        max(16px, var(--safe-right, env(safe-area-inset-right)))
+        12px
+        max(12px, var(--safe-left, env(safe-area-inset-left)));
+      border-bottom: 1px solid rgba(60, 242, 255, 0.18);
+      background: rgba(5, 6, 10, 0.92);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .manual-back-btn {
+      position: static;
+      flex: 0 0 auto;
+    }
+    .manual-heading {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #e9f9ff;
+    }
+    .manual-scroll {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
+      padding:
+        18px
+        max(20px, var(--safe-right, env(safe-area-inset-right)))
+        max(28px, var(--safe-bottom, env(safe-area-inset-bottom)))
+        max(20px, var(--safe-left, env(safe-area-inset-left)));
+    }
+    .manual-list {
+      max-width: 780px;
+      margin: 0 auto;
+      display: grid;
+      gap: 12px;
+    }
+    .manual-intro {
+      font-size: 13px;
+      line-height: 1.5;
+      color: rgba(220, 231, 245, 0.7);
+      margin-bottom: 4px;
+    }
+    .manual-card {
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(60, 242, 255, 0.18);
+      background: rgba(14, 20, 32, 0.72);
+    }
+    .manual-card h2 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #7ef6ff;
+      letter-spacing: 0.03em;
+      margin-bottom: 8px;
+    }
+    .manual-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 18px;
+    }
+    @media (max-width: 600px) {
+      .manual-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .manual-label {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(220, 231, 245, 0.5);
+      margin-bottom: 3px;
+    }
+    .manual-card p {
+      font-size: 13px;
+      line-height: 1.5;
+      color: rgba(233, 242, 255, 0.9);
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    #manual-panel[data-mode="desktop"] .mode-mobile,
+    #manual-panel[data-mode="mobile"] .mode-desktop {
+      display: none;
     }
     noscript p {
       position: fixed;
@@ -222,6 +365,154 @@
 <body>
   <div id="mobile-stage">
     <div id="touch-ball" role="slider" aria-label="Draggable pointer control" tabindex="-1"></div>
+    <button id="manual-btn" class="manual-toggle-btn" type="button" aria-haspopup="dialog" aria-controls="manual-panel">Manual</button>
+    <section id="manual-panel" data-mode="desktop" role="dialog" aria-modal="true" aria-labelledby="manual-title" aria-hidden="true">
+      <div class="manual-header">
+        <button id="manual-back-btn" class="manual-toggle-btn manual-back-btn" type="button">Back</button>
+        <h1 id="manual-title" class="manual-heading">Manual</h1>
+      </div>
+      <div id="manual-scroll" class="manual-scroll">
+        <div class="manual-list">
+          <p class="manual-intro mode-desktop">Move your cursor across the screen to guide the character. Times and distances below match the live settings.</p>
+          <p class="manual-intro mode-mobile">Drag the glowing cyan ball with your finger to guide the character. It stays where you release it, and holding it still counts as resting. Distances scale to your screen height.</p>
+
+          <article class="manual-card">
+            <h2>Running</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Move your cursor more than 30 px away from him. Bring it within 10 px to stop him.</p>
+                <p class="mode-mobile">Drag the cyan ball away from him (past ~30 px scaled to screen). Drag it close to him (~10 px scaled) to stop him.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He turns smoothly, leans forward into the stride, runs toward you, and slows down gently as he arrives.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Turning at edges</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Move your cursor to lead him into the left, right, top, or bottom edge of the screen.</p>
+                <p class="mode-mobile">Drag the cyan ball toward any side or corner of the screen.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He performs a 180° turn at the edge and runs back inward instead of leaving the screen.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Changing direction</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">While he is running at speed, swing your cursor back by more than 135° within 0.25 s (at least 90 px away).</p>
+                <p class="mode-mobile">While he is running at speed, quickly drag the cyan ball back by more than 135° within 0.25 s.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He plants his foot, brakes to a stop within 0.2 s, cuts toward the new direction in ~0.8 s, and accelerates straight back into a run.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Tired run</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Keep your cursor farther than 50% of the screen width away from him for over 0.5 s.</p>
+                <p class="mode-mobile">Drag the cyan ball farther than 50% of the screen width away from him and leave it there for over 0.5 s.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He eases down to 50% running speed with a tired run until the distance drops below 30% of the screen width.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Drunk run</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Keep him moving continuously for 5 seconds without resting for 1 full second. Sweep your cursor more than 60° to either side while drunk to turn.</p>
+                <p class="mode-mobile">Keep him moving continuously for 5 seconds without resting for 1 full second. Drag the cyan ball more than 60° to either side while drunk to turn.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He switches to a weaving drunk run at 70% speed (outranking the tired run), uses left and right drunk turns instead of sharp cuts or edge turns, and only resets after 1 s of being idle.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Idle</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Leave your cursor near him once he arrives.</p>
+                <p class="mode-mobile">Release the cyan ball or hold it still near him once he arrives.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He stands still, breathes gently, alternates between two idle animations, and tracks you with his chest and head.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Laughing</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">Wait without moving until both idle clips finish once in a row (~8 s). Move your cursor away to interrupt. Quickly shaking your cursor side to side outside his face area also triggers a brief laugh shake.</p>
+                <p class="mode-mobile">Leave the cyan ball untouched until both idle clips finish once in a row (~8 s). Drag the ball away to interrupt.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He turns to face the front and laughs once before returning to idle. Moving away interrupts him immediately so he runs after you.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Fighting</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">After he is already idle, move your cursor close to his body (within 60 px) and keep it still for 0.5 s. Move it or pull beyond 90 px to stop.</p>
+                <p class="mode-mobile">After he is already idle, drag the cyan ball close to his body (~60 px scaled to screen) and leave it still for 0.5 s. Drag it or pull past ~90 px scaled to stop.</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He stays in place, faces left or right toward you, and alternates Jab Cross and Fist Fight A combos until you move away. Running up to him does not start a fight.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="manual-card">
+            <h2>Shake reaction</h2>
+            <div class="manual-grid">
+              <div>
+                <span class="manual-label">What you do</span>
+                <p class="mode-desktop">While he is idle, laughing, or fighting, shake your cursor left and right at least 3 times within 0.8 s near his face (within 80 px of his head).</p>
+                <p class="mode-mobile">While he is idle, laughing, or fighting, drag the cyan ball left and right at least 3 times within 0.8 s near his face (~80 px scaled to screen from his head).</p>
+              </div>
+              <div>
+                <span class="manual-label">What he does</span>
+                <p>He stops immediately, turns slightly toward you, and plays a hit recoil once with head tracking paused, followed by a 2-second cooldown before returning to idle.</p>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
   </div>
   <div id="loader" role="status" aria-live="polite" aria-label="Loading Particle Human">
     <div class="loader-title">Particle Human</div>

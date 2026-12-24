@@ -27,6 +27,10 @@ const statusMessageEl = document.getElementById('status-message');
 const statusRetryBtn = document.getElementById('status-retry');
 const stageEl = document.getElementById('mobile-stage') || document.body;
 const touchBallEl = document.getElementById('touch-ball');
+const manualBtnEl = document.getElementById('manual-btn');
+const manualPanelEl = document.getElementById('manual-panel');
+const manualBackBtnEl = document.getElementById('manual-back-btn');
+const manualScrollEl = document.getElementById('manual-scroll');
 
 // Safe-area inset reader (physical viewport px, remapped when portrait is rotated to landscape)
 const safeProbeEl = document.createElement('div');
@@ -175,6 +179,107 @@ async function init() {
   let ballTouchId = null;
   let ballDragOffX = 0;
   let ballDragOffY = 0;
+  let manualOpen = false;
+  let manualTouchScrollY = null;
+  let manualTouchId = null;
+
+  if (manualPanelEl) {
+    manualPanelEl.dataset.mode = device.isTouchDevice ? 'mobile' : 'desktop';
+  }
+
+  function openManual() {
+    if (!manualPanelEl || manualOpen) return;
+    manualOpen = true;
+    ballDragging = false;
+    ballTouchId = null;
+    touchBallEl?.classList.remove('is-dragging');
+    touchBallEl?.classList.add('is-manual-open');
+    manualBtnEl?.classList.add('is-hidden');
+    debugLabel.style.display = 'none';
+    manualPanelEl.dataset.mode = device.isTouchDevice ? 'mobile' : 'desktop';
+    manualPanelEl.classList.add('is-open');
+    manualPanelEl.setAttribute('aria-hidden', 'false');
+    if (manualScrollEl) manualScrollEl.scrollTop = 0;
+  }
+
+  function closeManual() {
+    if (!manualPanelEl || !manualOpen) return;
+    manualOpen = false;
+    manualTouchScrollY = null;
+    manualTouchId = null;
+    manualPanelEl.classList.remove('is-open');
+    manualPanelEl.setAttribute('aria-hidden', 'true');
+    manualBtnEl?.classList.remove('is-hidden');
+    touchBallEl?.classList.remove('is-manual-open');
+    debugLabel.style.display = debugVisible ? 'block' : 'none';
+    // Reset frame clock on close so resuming never jumps timers or animation time
+    const now = performance.now();
+    lastTs = now;
+    lastMovePerf = now;
+  }
+
+  function stopUiEvent(e) {
+    e.stopPropagation();
+  }
+
+  if (manualBtnEl) {
+    manualBtnEl.addEventListener('pointerdown', stopUiEvent);
+    manualBtnEl.addEventListener('pointerup', stopUiEvent);
+    manualBtnEl.addEventListener('touchstart', stopUiEvent, { passive: true });
+    manualBtnEl.addEventListener('touchend', stopUiEvent, { passive: true });
+    manualBtnEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openManual();
+    });
+  }
+
+  if (manualBackBtnEl) {
+    manualBackBtnEl.addEventListener('pointerdown', stopUiEvent);
+    manualBackBtnEl.addEventListener('pointerup', stopUiEvent);
+    manualBackBtnEl.addEventListener('touchstart', stopUiEvent, { passive: true });
+    manualBackBtnEl.addEventListener('touchend', stopUiEvent, { passive: true });
+    manualBackBtnEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeManual();
+    });
+  }
+
+  if (manualPanelEl) {
+    manualPanelEl.addEventListener('pointerdown', stopUiEvent);
+    manualPanelEl.addEventListener('pointermove', stopUiEvent);
+    manualPanelEl.addEventListener('pointerup', stopUiEvent);
+  }
+
+  // Smooth touch scrolling inside rotated portrait manual (maps finger drag along rotated Y axis)
+  if (manualScrollEl) {
+    manualScrollEl.addEventListener('touchstart', (e) => {
+      e.stopPropagation();
+      if (!rotatedPortrait || !e.changedTouches.length) return;
+      const t = e.changedTouches[0];
+      manualTouchId = t.identifier;
+      manualTouchScrollY = clientToStagePx(t.clientX, t.clientY).y;
+    }, { passive: true });
+    manualScrollEl.addEventListener('touchmove', (e) => {
+      e.stopPropagation();
+      if (!rotatedPortrait || manualTouchScrollY === null) return;
+      const t = findTouchById(e.touches, manualTouchId) || e.touches[0];
+      if (!t) return;
+      const ly = clientToStagePx(t.clientX, t.clientY).y;
+      const dy = ly - manualTouchScrollY;
+      manualTouchScrollY = ly;
+      manualScrollEl.scrollTop -= dy;
+      e.preventDefault();
+    }, { passive: false });
+    const endManualTouch = (e) => {
+      e.stopPropagation();
+      manualTouchScrollY = null;
+      manualTouchId = null;
+    };
+    manualScrollEl.addEventListener('touchend', endManualTouch, { passive: true });
+    manualScrollEl.addEventListener('touchcancel', endManualTouch, { passive: true });
+  }
 
   function scaledPx(basePx) {
     return basePx * pxScale;
@@ -246,6 +351,10 @@ async function init() {
       stageEl.style.height = '100%';
       stageEl.style.transform = 'none';
     }
+    stageEl.style.setProperty('--safe-top', `${safeInsets.top}px`);
+    stageEl.style.setProperty('--safe-right', `${safeInsets.right}px`);
+    stageEl.style.setProperty('--safe-bottom', `${safeInsets.bottom}px`);
+    stageEl.style.setProperty('--safe-left', `${safeInsets.left}px`);
     pxScale = device.isTouchDevice
       ? THREE.MathUtils.clamp(logicH / MOBILE.refHeightPx, MOBILE.minScale, MOBILE.maxScale)
       : 1.0;
@@ -1218,14 +1327,14 @@ async function init() {
     }
   }
 
-  // Desktop mouse listeners (guarded until assets are ready)
+  // Desktop mouse listeners (guarded until assets are ready and paused while Manual is open)
   window.addEventListener('pointermove', (e) => {
-    if (!isReady || e.pointerType === 'touch') return;
+    if (!isReady || manualOpen || e.pointerType === 'touch') return;
     handlePointerMove(e.clientX, e.clientY);
   }, { passive: true });
 
   window.addEventListener('pointerdown', (e) => {
-    if (!isReady || prefersReduced || e.pointerType === 'touch') return;
+    if (!isReady || manualOpen || prefersReduced || e.pointerType === 'touch') return;
     const rawW = screenToWorldOnPlane(e.clientX, e.clientY, tmpClickWorld);
     const clamped = clampToBounds(rawW.x, rawW.y);
     cursorWorld.set(clamped.x, clamped.y, 0);
@@ -1280,8 +1389,14 @@ async function init() {
     if (FEATURES.enableRightClickAim) e.preventDefault();
   });
 
-  // Manual test trigger keys: T -> turn180, D -> changeDir, H -> toggle label
+  // Manual test trigger keys: T -> turn180, D -> changeDir, H -> toggle label; Esc closes Manual
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && manualOpen) {
+      e.preventDefault();
+      closeManual();
+      return;
+    }
+    if (manualOpen) return;
     if (e.repeat) return;
     const k = e.key.toLowerCase();
     if (k === 't') {
@@ -1406,7 +1521,7 @@ async function init() {
 
   if (touchBallEl) {
     touchBallEl.addEventListener('touchstart', (e) => {
-      if (!isReady || !device.isTouchDevice || !e.changedTouches.length) return;
+      if (!isReady || manualOpen || !device.isTouchDevice || !e.changedTouches.length) return;
       e.preventDefault();
       e.stopPropagation();
       const t = e.changedTouches[0];
@@ -1420,7 +1535,7 @@ async function init() {
     }, { passive: false });
 
     touchBallEl.addEventListener('touchmove', (e) => {
-      if (!isReady || !ballDragging) return;
+      if (!isReady || manualOpen || !ballDragging) return;
       e.preventDefault();
       e.stopPropagation();
       const t = findTouchById(e.touches, ballTouchId) || e.touches[0];
@@ -1445,7 +1560,7 @@ async function init() {
 
   // Prevent scrolling / pinch-zoom on the canvas & stage (tapping near character outside the ball still flinches)
   canvas.addEventListener('touchstart', (e) => {
-    if (!isReady || !e.touches.length) return;
+    if (!isReady || manualOpen || !e.touches.length) return;
     e.preventDefault();
     const t = e.touches[0];
     const sp = clientToStagePx(t.clientX, t.clientY);
@@ -1468,7 +1583,7 @@ async function init() {
   }, { passive: false });
 
   canvas.addEventListener('touchmove', (e) => {
-    if (!isReady || !e.touches.length) return;
+    if (!isReady || manualOpen || !e.touches.length) return;
     e.preventDefault();
     if (device.isTouchDevice) {
       if (!ballDragging) return;
@@ -1583,6 +1698,11 @@ async function init() {
 
   function animate(ts) {
     if (contextLost) return;
+    if (manualOpen) {
+      lastTs = ts;
+      rafId = requestAnimationFrame(animate);
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
     elapsed += dt;
@@ -2369,6 +2489,7 @@ async function init() {
         logicSize: [logicW, logicH],
         ballPx: [Math.round(ballX), Math.round(ballY)],
         ballDragging,
+        manualOpen,
         groupPos: characterGroup.position.toArray().map((n) => Number(n.toFixed(2))),
         goalPos: goalPos.toArray().map((n) => Number(n.toFixed(2))),
         headPx: [Math.round(hp.x), Math.round(hp.y)],
