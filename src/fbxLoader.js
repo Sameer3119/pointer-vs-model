@@ -9,6 +9,7 @@ import { FEATURES } from './config.js';
 
 export const MODEL_FILES = {
   idle: 'Idle.fbx',
+  idle2: 'Idle 2.fbx',
   run: 'Running.fbx',
   turn180: 'Running Turn 180.fbx',
   changeDir: 'Change Direction.fbx',
@@ -27,6 +28,7 @@ export const MODEL_FILES = {
 
 // Candidate exact filenames in /models (handles space vs underscore variants)
 const MODEL_CANDIDATES = {
+  idle2: ['Idle 2.fbx', 'Idle (1).fbx', 'Idle_1.fbx'],
   turn180: ['Running Turn 180.fbx', 'Running_Turn_180_1.fbx'],
   changeDir: ['Change Direction.fbx', 'Change_Direction.fbx'],
   tired: ['Running Tired.fbx', 'Running_Tired.fbx'],
@@ -195,7 +197,7 @@ export async function loadMixamoAssets(onProgress) {
     : '/';
   const baseUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}models/`;
 
-  const coreKeys = new Set(['run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'laugh']);
+  const coreKeys = new Set(['idle2', 'run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'laugh']);
   const entries = Object.entries(MODEL_FILES).filter(([k]) => {
     if (k === 'idle') return false;
     if (coreKeys.has(k)) return true;

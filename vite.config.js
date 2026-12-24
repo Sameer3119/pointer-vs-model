@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_DIR = path.join(__dirname, 'models');
 
-// Only the 8 active Mixamo clips are bundled into dist/models to keep deployments fast and lean.
+// Only the active Mixamo clips are bundled into dist/models to keep deployments fast and lean.
 const ACTIVE_MODELS = [
   'Idle.fbx',
+  'Idle 2.fbx',
   'Running.fbx',
   'Running Turn 180.fbx',
   'Change Direction.fbx',

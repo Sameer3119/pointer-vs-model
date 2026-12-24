@@ -115,8 +115,12 @@ export const FIGHT = {
   upperPitchRate: 9.0     // smooth damping rate for upper-body tilt
 };
 
+export const IDLE_CYCLE = {
+  crossfade: 0.5        // crossfade between Idle.fbx and Idle 2.fbx before each ends (seconds)
+};
+
 export const IDLE_LAUGH = {
-  delaySec: 3.0,        // idle time before turning front and playing Laughing.fbx
+  delaySec: 3.0,        // kept for reference; laugh triggers after both idles complete once
   crossfade: 0.3,       // crossfade duration into and out of Laughing.fbx (seconds)
   lookFadeInSec: 0.4    // fade head/chest tracking weight back in afterwards
 };

@@ -7,7 +7,7 @@
 // - Procedural layer: head watches cursor, slight lean while running, subtle breathing when idle.
 
 import * as THREE from 'three';
-import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, FIGHT, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
+import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, FIGHT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
@@ -287,7 +287,9 @@ async function init() {
   let debugVisible = true;
   function updateDebugLabel() {
     if (!debugVisible) return;
-    const clipFile = assets.loadedFiles?.[currentKey] || '(none)';
+    const clipFile = currentKey === 'idle'
+      ? (assets.loadedFiles?.[idleClipKey] || 'Idle.fbx')
+      : (assets.loadedFiles?.[currentKey] || '(none)');
     const actTime = currentAction ? currentAction.time.toFixed(2) : '0.00';
     const tsVal = currentKey === 'run'
       ? runTimeScale.toFixed(2)
@@ -306,7 +308,7 @@ async function init() {
       `state: ${stateTag}${flags.length ? ' [' + flags.join(',') + ']' : ''}\n` +
       `clip:  ${clipFile}  t=${actTime}s  ${tsVal}x  runTime=${runTime.toFixed(1)}s\n` +
       `head:  ${rs.headLookDeg[0]}°,${rs.headLookDeg[1]}°  chest: ${rs.chestLookDeg[0]}°,${rs.chestLookDeg[1]}°\n` +
-      `dist: ${Math.round(bodyDistPx)}px  idle: ${idleLaughTimer.toFixed(1)}s  still: ${cursorStillSec.toFixed(1)}s  (T/D/R/K/L/J, H)`;
+      `dist: ${Math.round(bodyDistPx)}px  idle: ${idleLaughTimer.toFixed(1)}s (${idleCycleCount}/2)  still: ${cursorStillSec.toFixed(1)}s  (T/D/R/K/L/J, H)`;
   }
 
   const particleHuman = createParticleHuman(characterGroup, scene, assets.root, assets.skinnedMeshes, {
@@ -391,7 +393,7 @@ async function init() {
 
   for (const [key, clip] of Object.entries(assets.clips)) {
     const act = mixer.clipAction(clip);
-    if (oneShotKeys.has(key)) {
+    if (oneShotKeys.has(key) || key === 'idle' || key === 'idle2') {
       act.setLoop(THREE.LoopOnce, 1);
       act.clampWhenFinished = true;
     } else {
@@ -401,6 +403,9 @@ async function init() {
   }
 
   let currentKey = 'idle';
+  let idleClipKey = 'idle';     // alternates between 'idle' (Idle.fbx) and 'idle2' (Idle 2.fbx)
+  let idleCycleCount = 0;       // counts completed idle clips since entering idle (laugh waits for >= 2)
+  let idleMovedSinceCycle = false;
   let currentAction = actions.idle;
   let busyUntil = 0;
   let actionLocked = false;
@@ -510,10 +515,42 @@ async function init() {
     }
   }
 
+  function advanceIdleClip() {
+    if (!actions.idle2 || currentKey !== 'idle') return;
+    const prev = currentAction;
+    const nextClipKey = idleClipKey === 'idle' ? 'idle2' : 'idle';
+    const next = actions[nextClipKey];
+    if (!next || next === prev) return;
+    const fadeDur = IDLE_CYCLE.crossfade;
+    idleCycleCount++;
+    idleClipKey = nextClipKey;
+
+    next.enabled = true;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.setEffectiveTimeScale(1);
+    next.play();
+
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, fadeDur, false);
+      const existing = fadingOut.find((f) => f.action === prev);
+      if (existing) existing.stopAt = elapsed + fadeDur + 0.04;
+      else fadingOut.push({ action: prev, stopAt: elapsed + fadeDur + 0.04 });
+    }
+    const nextIdx = fadingOut.findIndex((f) => f.action === next);
+    if (nextIdx >= 0) fadingOut.splice(nextIdx, 1);
+
+    // Keep currentKey === 'idle' so no idle timers or triggers reset!
+    currentAction = next;
+    console.log(`[IDLE ALTERNATE] -> ${assets.loadedFiles?.[nextClipKey] || nextClipKey} (completed=${idleCycleCount})`);
+  }
+
   // Fallback listener if a one-time clip ends before early fade-out threshold triggers
   mixer.addEventListener('finished', (ev) => {
     if (ev.action === currentAction && oneShotKeys.has(currentKey) && actionLocked) {
       finishCurrentAction(currentKey);
+    } else if (ev.action === currentAction && currentKey === 'idle' && !actionLocked && actions.idle2) {
+      advanceIdleClip();
     }
   });
 
@@ -532,6 +569,13 @@ async function init() {
 
     const prev = currentAction;
     const fadeDur = opts.fadeDur ?? getFadeDuration(currentKey, nextKey);
+
+    // Always restart alternating idle on Idle.fbx when returning to idle from another state
+    if (nextKey === 'idle') {
+      idleClipKey = 'idle';
+      idleCycleCount = 0;
+      idleMovedSinceCycle = false;
+    }
 
     next.enabled = true;
     next.reset();
@@ -721,6 +765,7 @@ async function init() {
       cursorStillSec = 0;
       if (currentKey === 'idle') {
         cursorMovedWhileIdle = true;
+        idleMovedSinceCycle = true;
       } else if (currentKey === 'fight') {
         stopFightToIdle(`cursor moved ${Math.round(movedSinceAnchorPx)}px`);
       }
@@ -1204,6 +1249,12 @@ async function init() {
           finishCurrentAction(currentKey);
         }
       }
+    } else if (currentKey === 'idle' && !actionLocked && !isCrumbled && currentAction && actions.idle2) {
+      // Crossfade to the alternate idle clip just before this clip ends (without leaving 'idle' state)
+      const clipDur = assets.clips[idleClipKey]?.duration || 4.0;
+      if (currentAction.time >= Math.max(0.1, clipDur - IDLE_CYCLE.crossfade)) {
+        advanceIdleClip();
+      }
     }
 
     // Re-arm edge turn only once the character leaves the edge margin band
@@ -1316,8 +1367,10 @@ async function init() {
         bodyDistPx <= FIGHT.enterPx;
       if (FEATURES.enableIdleLaugh && actions.laugh && introProgress >= 1.0 && !nearForFight) {
         idleLaughTimer += dt;
-        if (idleLaughTimer >= IDLE_LAUGH.delaySec) {
-          console.log(`[TRIGGER LAUGH] idleLaughTimer=${idleLaughTimer.toFixed(2)}`);
+        // Laugh only after BOTH Idle.fbx and Idle 2.fbx have played once and cursor stayed unmoved
+        const bothIdlesPlayed = actions.idle2 ? idleCycleCount >= 2 : idleLaughTimer >= IDLE_LAUGH.delaySec;
+        if (bothIdlesPlayed && !idleMovedSinceCycle) {
+          console.log(`[TRIGGER LAUGH] idleCycleCount=${idleCycleCount} idleLaughTimer=${idleLaughTimer.toFixed(2)}`);
           startLaugh(false, false);
         }
       } else if (nearForFight) {
@@ -1784,7 +1837,9 @@ async function init() {
         elapsed: Number(elapsed.toFixed(2)),
         introProgress: Number(introProgress.toFixed(3)),
         currentAction: currentKey,
-        clipFile: assets.loadedFiles?.[currentKey] || null,
+        clipFile: currentKey === 'idle' ? (assets.loadedFiles?.[idleClipKey] || null) : (assets.loadedFiles?.[currentKey] || null),
+        idleClipKey,
+        idleCycleCount,
         clipTime: currentAction ? Number(currentAction.time.toFixed(2)) : 0,
         actionLocked,
         aimMode,
