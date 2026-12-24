@@ -7,7 +7,7 @@
 // - Procedural layer: head watches cursor, slight lean while running, subtle breathing when idle.
 
 import * as THREE from 'three';
-import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, DRUNK_TURN, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
+import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, DRUNK_TURN, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE, MOBILE } from './config.js';
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
@@ -25,6 +25,24 @@ const statusOverlayEl = document.getElementById('status-overlay');
 const statusTitleEl = document.getElementById('status-title');
 const statusMessageEl = document.getElementById('status-message');
 const statusRetryBtn = document.getElementById('status-retry');
+const stageEl = document.getElementById('mobile-stage') || document.body;
+const touchBallEl = document.getElementById('touch-ball');
+
+// Safe-area inset reader (physical viewport px, remapped when portrait is rotated to landscape)
+const safeProbeEl = document.createElement('div');
+safeProbeEl.style.cssText =
+  'position:fixed;inset:0;visibility:hidden;pointer-events:none;' +
+  'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);';
+document.body.appendChild(safeProbeEl);
+function readRawSafeInsets() {
+  const cs = getComputedStyle(safeProbeEl);
+  return {
+    top: parseFloat(cs.paddingTop) || 0,
+    right: parseFloat(cs.paddingRight) || 0,
+    bottom: parseFloat(cs.paddingBottom) || 0,
+    left: parseFloat(cs.paddingLeft) || 0
+  };
+}
 
 if (statusRetryBtn) {
   statusRetryBtn.addEventListener('click', () => window.location.reload());
@@ -77,10 +95,10 @@ function probeWebGLSupport(renderer) {
 }
 
 function detectDeviceTier(gpuProbe) {
-  const isMobile =
-    window.innerWidth <= 820 ||
+  const isTouchDevice =
     window.matchMedia('(pointer: coarse)').matches ||
     /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isMobile = isTouchDevice || window.innerWidth <= 820;
   const lowCores = typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
   const lowMemory = typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 4;
   const isWeakGpu = gpuProbe.isSoftwareRenderer || (!isMobile && lowCores && lowMemory) || (isMobile && lowMemory);
@@ -89,7 +107,7 @@ function detectDeviceTier(gpuProbe) {
     : (isMobile ? PERFORMANCE.mobileMaxDpr : PERFORMANCE.desktopMaxDpr);
   const initialDrawScale = isWeakGpu ? PERFORMANCE.weakDrawScale : 1.0;
   const qualityTier = isWeakGpu ? 'low' : (isMobile ? 'mobile' : 'desktop');
-  return { isMobile, isWeakGpu, maxDpr, initialDrawScale, qualityTier };
+  return { isTouchDevice, isMobile, isWeakGpu, maxDpr, initialDrawScale, qualityTier };
 }
 
 // Shortest signed angular difference in [-PI, PI] for glitch-free rotation
@@ -143,7 +161,99 @@ async function init() {
   const canvas = renderer.domElement;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', 'Interactive GPU-skinned particle humanoid canvas');
-  document.body.appendChild(canvas);
+  stageEl.insertBefore(canvas, touchBallEl || null);
+
+  // Mobile landscape rotation state (touch devices in portrait rotate +90deg CW to fill landscape)
+  let rotatedPortrait = false;
+  let logicW = window.innerWidth;
+  let logicH = window.innerHeight;
+  let pxScale = 1.0;
+  let safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+  let ballX = logicW * 0.5;
+  let ballY = logicH * 0.5;
+  let ballDragging = false;
+  let ballTouchId = null;
+  let ballDragOffX = 0;
+  let ballDragOffY = 0;
+
+  function scaledPx(basePx) {
+    return basePx * pxScale;
+  }
+
+  // Convert physical viewport touch (clientX, clientY) -> logical stage coordinates (lx, ly)
+  function clientToStagePx(clientX, clientY) {
+    if (rotatedPortrait) {
+      // +90deg CW rotation around screen center: sx = vw - ly, sy = lx  =>  lx = sy, ly = vw - sx
+      return { x: clientY, y: window.innerWidth - clientX };
+    }
+    return { x: clientX, y: clientY };
+  }
+
+  function clampBallToStage(x, y) {
+    const r = MOBILE.ballVisualPx * 0.5;
+    const minX = safeInsets.left + r;
+    const maxX = Math.max(minX, logicW - safeInsets.right - r);
+    const minY = safeInsets.top + r;
+    const maxY = Math.max(minY, logicH - safeInsets.bottom - r);
+    return {
+      x: THREE.MathUtils.clamp(x, minX, maxX),
+      y: THREE.MathUtils.clamp(y, minY, maxY)
+    };
+  }
+
+  function renderTouchBall() {
+    if (!touchBallEl || !device.isTouchDevice) return;
+    const half = MOBILE.ballHitPx * 0.5;
+    touchBallEl.style.transform = `translate3d(${(ballX - half).toFixed(1)}px, ${(ballY - half).toFixed(1)}px, 0)`;
+  }
+
+  function setBallPosition(x, y) {
+    const c = clampBallToStage(x, y);
+    ballX = c.x;
+    ballY = c.y;
+    renderTouchBall();
+    return c;
+  }
+
+  function applyStageLayout() {
+    const vw = Math.max(window.innerWidth, 1);
+    const vh = Math.max(window.innerHeight, 1);
+    const rawSafe = readRawSafeInsets();
+    rotatedPortrait = device.isTouchDevice && vh > vw;
+    if (rotatedPortrait) {
+      logicW = vh;
+      logicH = vw;
+      // Remap physical safe areas through +90deg CW rotation
+      safeInsets = {
+        left: rawSafe.top,
+        right: rawSafe.bottom,
+        top: rawSafe.right,
+        bottom: rawSafe.left
+      };
+      stageEl.style.left = '50%';
+      stageEl.style.top = '50%';
+      stageEl.style.width = `${logicW}px`;
+      stageEl.style.height = `${logicH}px`;
+      stageEl.style.transform = 'translate(-50%, -50%) rotate(90deg)';
+      stageEl.style.transformOrigin = 'center center';
+    } else {
+      logicW = vw;
+      logicH = vh;
+      safeInsets = rawSafe;
+      stageEl.style.left = '0';
+      stageEl.style.top = '0';
+      stageEl.style.width = '100%';
+      stageEl.style.height = '100%';
+      stageEl.style.transform = 'none';
+    }
+    pxScale = device.isTouchDevice
+      ? THREE.MathUtils.clamp(logicH / MOBILE.refHeightPx, MOBILE.minScale, MOBILE.maxScale)
+      : 1.0;
+    renderer.setSize(logicW, logicH, true);
+    if (touchBallEl && device.isTouchDevice) {
+      touchBallEl.classList.add('is-active');
+    }
+  }
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(STAGE.bgHex);
@@ -188,28 +298,31 @@ async function init() {
   }
 
   function updateViewportMetrics() {
-    updateCanvasRect();
-    const rectW = Math.max(canvasRect.width, 1);
-    const rectH = Math.max(canvasRect.height, 1);
+    applyStageLayout();
+    const rectW = Math.max(logicW, 1);
+    const rectH = Math.max(logicH, 1);
     camera.aspect = rectW / rectH;
     camera.updateProjectionMatrix();
     const vFovRad = THREE.MathUtils.degToRad(camera.fov);
     visH = 2 * camera.position.z * Math.tan(vFovRad * 0.5);
     visW = visH * camera.aspect;
     pxToWorld = visH / rectH;
-    // Keep 30% of screen height on landscape; clamp width cleanly on narrow portrait screens
+    // Keep 30% of screen height on landscape; clamp width cleanly on narrow screens
     charHeight = Math.min(visH * STAGE.heightFraction, visW * STAGE.maxWidthFraction);
     characterGroup.scale.setScalar(charHeight);
     stableChestOffsetY = charHeight * chestNormOffsetY;
-    runStartDist = pxToWorld * FOLLOW.startPx;
-    runStopDist = pxToWorld * FOLLOW.stopPx;
-    slowDownDist = pxToWorld * FOLLOW.slowDownRadiusPx;
+    runStartDist = pxToWorld * scaledPx(FOLLOW.startPx);
+    runStopDist = pxToWorld * scaledPx(FOLLOW.stopPx);
+    slowDownDist = pxToWorld * scaledPx(FOLLOW.slowDownRadiusPx);
     kickStopShort = charHeight * 0.35;
     maxRunSpeed = charHeight * FOLLOW.maxSpeedMult;
     minMoveSpeed = charHeight * 0.08;
     naturalRunSpeed = charHeight * (naturalRunNorm || 2.15);
     naturalTiredSpeed = charHeight * Math.max(naturalTiredNorm || 0, (naturalRunNorm || 2.15) * TIRED.speedMult);
     naturalDrunkSpeed = charHeight * (naturalDrunkNorm || 1.27);
+    if (device.isTouchDevice) {
+      setBallPosition(ballX, ballY);
+    }
   }
   let naturalRunNorm = 2.15;
   let naturalTiredNorm = 0;
@@ -235,11 +348,11 @@ async function init() {
     return Math.abs(x) >= maxX - eps || Math.abs(y) >= maxY - eps;
   }
 
-  function screenToWorldOnPlane(clientX, clientY, outVec = tmpHit) {
-    const rectW = Math.max(canvasRect.width, 1);
-    const rectH = Math.max(canvasRect.height, 1);
-    ndc.x = ((clientX - canvasRect.left) / rectW) * 2 - 1;
-    ndc.y = -((clientY - canvasRect.top) / rectH) * 2 + 1;
+  function screenToWorldOnPlane(stageX, stageY, outVec = tmpHit) {
+    const rectW = Math.max(logicW, 1);
+    const rectH = Math.max(logicH, 1);
+    ndc.x = (stageX / rectW) * 2 - 1;
+    ndc.y = -(stageY / rectH) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.ray.intersectPlane(travelPlane, outVec);
     if (!hit) outVec.set(0, 0, 0);
@@ -278,13 +391,14 @@ async function init() {
   naturalDrunkSpeed = charHeight * naturalDrunkNorm;
   characterGroup.add(assets.root);
 
-  // Small debug label showing current state + loaded clip name (press H to toggle)
+  // Small debug label showing current state + loaded clip name (hidden on touch devices; press H to toggle)
   const debugLabel = document.createElement('div');
   debugLabel.className = 'debug-hud';
   debugLabel.setAttribute('role', 'status');
   debugLabel.setAttribute('aria-label', 'Animation debug readout');
   document.body.appendChild(debugLabel);
-  let debugVisible = true;
+  let debugVisible = !device.isTouchDevice;
+  if (!debugVisible) debugLabel.style.display = 'none';
   function updateDebugLabel() {
     if (!debugVisible) return;
     const clipFile = currentKey === 'idle'
@@ -365,11 +479,11 @@ async function init() {
 
   function worldToScreenPx(worldVec) {
     projTmp.copy(worldVec).project(camera);
-    const rectW = Math.max(canvasRect.width, 1);
-    const rectH = Math.max(canvasRect.height, 1);
+    const rectW = Math.max(logicW, 1);
+    const rectH = Math.max(logicH, 1);
     return {
-      x: canvasRect.left + (projTmp.x * 0.5 + 0.5) * rectW,
-      y: canvasRect.top + (-projTmp.y * 0.5 + 0.5) * rectH
+      x: (projTmp.x * 0.5 + 0.5) * rectW,
+      y: (-projTmp.y * 0.5 + 0.5) * rectH
     };
   }
 
@@ -839,7 +953,7 @@ async function init() {
     }
     const hp = getLiveHeadPx();
     const headDistPx = Math.hypot(clientX - hp.x, clientY - hp.y);
-    if (headDistPx > FACE_HIT.radiusPx) {
+    if (headDistPx > scaledPx(FACE_HIT.radiusPx)) {
       lastFaceShakeX = null;
       lastFaceShakeDir = 0;
       faceShakeReversals.length = 0;
@@ -847,7 +961,7 @@ async function init() {
     }
     if (lastFaceShakeX !== null) {
       const dx = clientX - lastFaceShakeX;
-      if (Math.abs(dx) >= 2) {
+      if (Math.abs(dx) >= Math.max(1.5, scaledPx(2))) {
         lastFaceShakeMoveAt = elapsed;
         const dir = Math.sign(dx);
         if (lastFaceShakeDir !== 0 && dir !== lastFaceShakeDir) {
@@ -874,7 +988,7 @@ async function init() {
     if (!FEATURES.enableFaceHit || !actions.hit || !ptr.hasMoved || elapsed < hitCooldownUntil) return false;
     if (elapsed - lastFaceShakeMoveAt > 0.35) return false;
     const hp = getLiveHeadPx();
-    return Math.hypot(cursorPx.x - hp.x, cursorPx.y - hp.y) <= FACE_HIT.radiusPx;
+    return Math.hypot(cursorPx.x - hp.x, cursorPx.y - hp.y) <= scaledPx(FACE_HIT.radiusPx);
   }
 
   function stopFightToIdle(reason) {
@@ -993,7 +1107,7 @@ async function init() {
     }
 
     const movedSinceAnchorPx = Math.hypot(clientX - cursorStillAnchorPx.x, clientY - cursorStillAnchorPx.y);
-    if (movedSinceAnchorPx > FIGHT.stillMovePx) {
+    if (movedSinceAnchorPx > scaledPx(FIGHT.stillMovePx)) {
       cursorStillAnchorPx.x = clientX;
       cursorStillAnchorPx.y = clientY;
       cursorStillSec = 0;
@@ -1271,65 +1385,122 @@ async function init() {
     }
   });
 
-  // Mobile touch support scoped to canvas (prevents iOS/Android scrolling & pinch-zoom while interacting)
-  let touchStartAt = 0;
-  let touchMoved = false;
-  function triggerNearFlinch(clientX, clientY) {
+  // Mobile touch ball pointer — drag the glowing cyan ball with your finger; it stays where released.
+  // Only ball position drives the cursor on touch devices; holding it still counts as a resting cursor.
+  function findTouchById(touchList, id) {
+    for (let i = 0; i < touchList.length; i++) {
+      if (touchList[i].identifier === id) return touchList[i];
+    }
+    return null;
+  }
+
+  function triggerNearFlinch(stageX, stageY) {
     if (!isReady || prefersReduced || introProgress < 0.85 || actionLocked || isCrumbled) return;
     const charPx = worldToScreenPx(characterGroup.position);
-    const clickDistPx = Math.hypot(clientX - charPx.x, clientY - charPx.y);
+    const clickDistPx = Math.hypot(stageX - charPx.x, stageY - charPx.y);
     const nearRadiusPx = (charHeight * FLINCH.nearHeightFrac) / Math.max(pxToWorld, 1e-5);
     if (clickDistPx <= nearRadiusPx) {
       reactions.triggerFlinch(characterGroup.position.x >= cursorWorld.x ? 1 : -1);
     }
   }
 
+  if (touchBallEl) {
+    touchBallEl.addEventListener('touchstart', (e) => {
+      if (!isReady || !device.isTouchDevice || !e.changedTouches.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      const sp = clientToStagePx(t.clientX, t.clientY);
+      ballDragging = true;
+      ballTouchId = t.identifier;
+      ballDragOffX = ballX - sp.x;
+      ballDragOffY = ballY - sp.y;
+      touchBallEl.classList.add('is-dragging');
+      markActive();
+    }, { passive: false });
+
+    touchBallEl.addEventListener('touchmove', (e) => {
+      if (!isReady || !ballDragging) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const t = findTouchById(e.touches, ballTouchId) || e.touches[0];
+      if (!t) return;
+      const sp = clientToStagePx(t.clientX, t.clientY);
+      const pos = setBallPosition(sp.x + ballDragOffX, sp.y + ballDragOffY);
+      handlePointerMove(pos.x, pos.y);
+    }, { passive: false });
+
+    const releaseBall = (e) => {
+      if (!ballDragging) return;
+      if (e.changedTouches && ballTouchId !== null && !findTouchById(e.changedTouches, ballTouchId)) return;
+      ballDragging = false;
+      ballTouchId = null;
+      touchBallEl.classList.remove('is-dragging');
+      // Keep ball strictly where released (no snap-back)
+      renderTouchBall();
+    };
+    touchBallEl.addEventListener('touchend', releaseBall, { passive: true });
+    touchBallEl.addEventListener('touchcancel', releaseBall, { passive: true });
+  }
+
+  // Prevent scrolling / pinch-zoom on the canvas & stage (tapping near character outside the ball still flinches)
   canvas.addEventListener('touchstart', (e) => {
     if (!isReady || !e.touches.length) return;
     e.preventDefault();
     const t = e.touches[0];
-    touchStartAt = performance.now();
-    touchMoved = false;
-    ptr.leftDown = true;
-    ptr.leftDownAt = touchStartAt;
-    handlePointerMove(t.clientX, t.clientY);
-    triggerNearFlinch(t.clientX, t.clientY);
+    const sp = clientToStagePx(t.clientX, t.clientY);
+    if (device.isTouchDevice) {
+      // Allow grabbing slightly near the ball too; otherwise leave ball where it is
+      if (Math.hypot(sp.x - ballX, sp.y - ballY) <= MOBILE.ballHitPx * 0.65) {
+        ballDragging = true;
+        ballTouchId = t.identifier;
+        ballDragOffX = ballX - sp.x;
+        ballDragOffY = ballY - sp.y;
+        touchBallEl?.classList.add('is-dragging');
+        markActive();
+      } else {
+        triggerNearFlinch(sp.x, sp.y);
+      }
+      return;
+    }
+    handlePointerMove(sp.x, sp.y);
+    triggerNearFlinch(sp.x, sp.y);
   }, { passive: false });
 
   canvas.addEventListener('touchmove', (e) => {
     if (!isReady || !e.touches.length) return;
     e.preventDefault();
-    touchMoved = true;
-    const t = e.touches[0];
-    handlePointerMove(t.clientX, t.clientY);
+    if (device.isTouchDevice) {
+      if (!ballDragging) return;
+      const t = findTouchById(e.touches, ballTouchId) || e.touches[0];
+      if (!t) return;
+      const sp = clientToStagePx(t.clientX, t.clientY);
+      const pos = setBallPosition(sp.x + ballDragOffX, sp.y + ballDragOffY);
+      handlePointerMove(pos.x, pos.y);
+      return;
+    }
+    const sp = clientToStagePx(e.touches[0].clientX, e.touches[0].clientY);
+    handlePointerMove(sp.x, sp.y);
   }, { passive: false });
 
-  function handleTouchEnd(e) {
-    const heldMs = performance.now() - touchStartAt;
-    ptr.leftDown = false;
-    if (ptr.holdSwingActive) {
-      ptr.holdSwingActive = false;
-      if (!actionLocked) setState('idle');
-    } else if (isReady && !touchMoved && heldMs < HOLD_SWING_MS && e.changedTouches.length) {
-      handlePrimaryClick(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+  const endCanvasTouch = () => {
+    if (ballDragging) {
+      ballDragging = false;
+      ballTouchId = null;
+      touchBallEl?.classList.remove('is-dragging');
     }
-  }
-  canvas.addEventListener('touchend', handleTouchEnd, { passive: true });
-  canvas.addEventListener('touchcancel', () => {
-    ptr.leftDown = false;
-    if (ptr.holdSwingActive) {
-      ptr.holdSwingActive = false;
-      if (!actionLocked) setState('idle');
-    }
-  }, { passive: true });
+  };
+  canvas.addEventListener('touchend', endCanvasTouch, { passive: true });
+  canvas.addEventListener('touchcancel', endCanvasTouch, { passive: true });
   window.addEventListener('pointercancel', () => {
     ptr.leftDown = false;
+    endCanvasTouch();
   });
+  // Block iOS Safari gesture pinch zoom
+  document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
 
   function handleViewportResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    renderer.setSize(w, h);
     pixelRatio = Math.min(window.devicePixelRatio || 1, activeMaxDpr);
     renderer.setPixelRatio(pixelRatio);
     particleHuman.setPixelRatio(pixelRatio);
@@ -1337,7 +1508,15 @@ async function init() {
     particleHuman.setScatterBounds(visW, visH);
     const c = clampToBounds(characterGroup.position.x, characterGroup.position.y);
     characterGroup.position.set(c.x, c.y, 0);
-    if (ptr.hasMoved) {
+    if (device.isTouchDevice) {
+      const clampedBall = setBallPosition(ballX, ballY);
+      cursorPx.x = clampedBall.x;
+      cursorPx.y = clampedBall.y;
+      screenToWorldOnPlane(clampedBall.x, clampedBall.y, cursorWorld);
+      if (!pendingArrivalAction && !reboundGoal) {
+        updateChestGoalFromCursor();
+      }
+    } else if (ptr.hasMoved) {
       screenToWorldOnPlane(cursorPx.x, cursorPx.y, cursorWorld);
       if (!pendingArrivalAction && !reboundGoal) {
         updateChestGoalFromCursor();
@@ -1552,8 +1731,8 @@ async function init() {
     const bodyDistPx = bodyDistWorld / Math.max(pxToWorld, 1e-5);
 
     // Stop fight immediately if cursor went beyond exitPx
-    if (currentKey === 'fight' && ptr.hasMoved && bodyDistPx > FIGHT.exitPx) {
-      stopFightToIdle(`bodyDist=${Math.round(bodyDistPx)}px > ${FIGHT.exitPx}px`);
+    if (currentKey === 'fight' && ptr.hasMoved && bodyDistPx > scaledPx(FIGHT.exitPx)) {
+      stopFightToIdle(`bodyDist=${Math.round(bodyDistPx)}px > ${Math.round(scaledPx(FIGHT.exitPx))}px`);
     }
 
     // Track fresh idle entry so arriving from a run NEVER triggers a fight
@@ -1607,7 +1786,7 @@ async function init() {
         Boolean(actions.fight) &&
         ptr.hasMoved &&
         cursorMovedWhileIdle &&
-        bodyDistPx <= FIGHT.enterPx;
+        bodyDistPx <= scaledPx(FIGHT.enterPx);
       if (FEATURES.enableIdleLaugh && actions.laugh && introProgress >= 1.0 && !nearForFight) {
         idleLaughTimer += dt;
         // Laugh only after BOTH Idle.fbx and Idle 2.fbx have played once and cursor stayed unmoved
@@ -1662,7 +1841,7 @@ async function init() {
         currentKey === 'idle' &&
         cursorMovedWhileIdle &&
         ptr.hasMoved &&
-        bodyDistPx <= FIGHT.enterPx &&
+        bodyDistPx <= scaledPx(FIGHT.enterPx) &&
         cursorStillSec >= FIGHT.settleDelaySec;
 
       if (canStartFight) {
@@ -1687,7 +1866,7 @@ async function init() {
         Boolean(actions.fight) &&
         currentKey === 'idle' &&
         cursorMovedWhileIdle &&
-        bodyDistPx <= FIGHT.enterPx;
+        bodyDistPx <= scaledPx(FIGHT.enterPx);
       const shakingNearFace = currentKey === 'idle' && isActivelyNearHeadForShake();
       const wantsRun =
         hasRunClip &&
@@ -1777,7 +1956,7 @@ async function init() {
           }
           const cursorMovedRecently = (performance.now() - lastMovePerf) / 1000 <= CHANGE_DIRECTION.windowSec;
           const minTriggerSpeed = maxRunSpeed * CHANGE_DIRECTION.minSpeedMult;
-          const minTriggerDist = pxToWorld * CHANGE_DIRECTION.minDistPx;
+          const minTriggerDist = pxToWorld * scaledPx(CHANGE_DIRECTION.minDistPx);
           const drunkTargetYaw = Math.atan2(dirX, Math.max(0.28, Math.abs(dirY) * 0.45));
           const drunkDeltaYaw = shortestAngleDelta(smoothYaw, drunkTargetYaw);
           if (
@@ -2085,6 +2264,14 @@ async function init() {
   }
   particleHuman.update(0, introProgress, 0, -charHeight * 0.5, true);
   renderer.render(scene, camera);
+  if (device.isTouchDevice) {
+    setBallPosition(logicW * 0.5, logicH * 0.5);
+    cursorPx.x = ballX;
+    cursorPx.y = ballY;
+    cursorStillAnchorPx.x = ballX;
+    cursorStillAnchorPx.y = ballY;
+    screenToWorldOnPlane(ballX, ballY, cursorWorld);
+  }
   isReady = true;
   setLoaderProgress(100, 'Ready');
   hideLoader();
@@ -2106,6 +2293,11 @@ async function init() {
       pixelRatio: Number(pixelRatio.toFixed(2)),
       qualityTier: device.qualityTier,
       isMobile: device.isMobile,
+      isTouchDevice: device.isTouchDevice,
+      rotatedPortrait,
+      logicSize: [logicW, logicH],
+      pxScale: Number(pxScale.toFixed(3)),
+      ballPx: [Math.round(ballX), Math.round(ballY)],
       isWeakGpu: device.isWeakGpu,
       webglVersion: gpuProbe.webglVersion,
       bonesFound: {
@@ -2173,6 +2365,10 @@ async function init() {
         naturalDrunkSpeed: Number(naturalDrunkSpeed.toFixed(3)),
         ...rs,
         debugLabelVisible: debugVisible,
+        rotatedPortrait,
+        logicSize: [logicW, logicH],
+        ballPx: [Math.round(ballX), Math.round(ballY)],
+        ballDragging,
         groupPos: characterGroup.position.toArray().map((n) => Number(n.toFixed(2))),
         goalPos: goalPos.toArray().map((n) => Number(n.toFixed(2))),
         headPx: [Math.round(hp.x), Math.round(hp.y)],

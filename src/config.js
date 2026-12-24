@@ -197,11 +197,19 @@ export const CRUMBLE = {
   moveResumeThreshold: 0.28  // stay idle while reforming until crumble drops below this
 };
 
+export const MOBILE = {
+  refHeightPx: 720,          // reference height for scaling pixel distances on touch devices
+  minScale: 0.45,            // floor for scaled pixel thresholds on small screens
+  maxScale: 1.0,             // cap at 1.0 so desktop stays unchanged
+  ballVisualPx: 24,          // glowing cyan ball visual diameter (px)
+  ballHitPx: 56              // draggable touch area diameter (px)
+};
+
 export const PARTICLES = {
   desktopBudget: 24000,      // surface particle count on desktop (tuned for steady 60fps)
-  mobileBudget: 12000,       // surface particle count on mobile
+  mobileBudget: 10000,       // lowered surface particle count on mobile for smooth FPS
   ambientDesktop: 2000,      // background dust count on desktop
-  ambientMobile: 900,        // background dust count on mobile
+  ambientMobile: 700,        // lowered background dust count on mobile
   pointBaseMin: 1.30,        // slightly larger base point size
   pointBaseRange: 1.10,      // variation range
   pointSizeScale: 6.1,       // world-distance point scale multiplier

@@ -36,14 +36,61 @@
       -webkit-user-select: none;
       -webkit-tap-highlight-color: transparent;
     }
+    #mobile-stage {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      background: #05060a;
+    }
     canvas {
       display: block;
-      position: fixed;
+      position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       touch-action: none;
       outline: none;
+    }
+    #touch-ball {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 56px;
+      height: 56px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      touch-action: none;
+      z-index: 15;
+      will-change: transform;
+      cursor: grab;
+    }
+    #touch-ball.is-active {
+      display: flex;
+    }
+    #touch-ball::after {
+      content: '';
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 32%, #e8ffff 0%, #3cf2ff 45%, #00b8d4 85%, #007c91 100%);
+      box-shadow:
+        0 0 10px rgba(0, 238, 255, 0.92),
+        0 0 22px rgba(0, 229, 255, 0.52),
+        0 0 38px rgba(0, 184, 212, 0.25);
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    #touch-ball.is-dragging::after {
+      transform: scale(1.16);
+      box-shadow:
+        0 0 14px rgba(100, 250, 255, 1),
+        0 0 28px rgba(0, 229, 255, 0.72),
+        0 0 46px rgba(0, 184, 212, 0.36);
     }
     #loader {
       position: fixed;
@@ -173,6 +220,9 @@
   </style>
 </head>
 <body>
+  <div id="mobile-stage">
+    <div id="touch-ball" role="slider" aria-label="Draggable pointer control" tabindex="-1"></div>
+  </div>
   <div id="loader" role="status" aria-live="polite" aria-label="Loading Particle Human">
     <div class="loader-title">Particle Human</div>
     <div class="loader-track" aria-hidden="true">
