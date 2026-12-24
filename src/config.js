@@ -73,12 +73,12 @@ export const CHANGE_DIRECTION = {
   minSpeedMult: 0.45,       // minimum current speed as fraction of maxRunSpeed to trigger
   minDistPx: 90,            // minimum cursor distance from chest (screen pixels) to trigger
   cooldownSec: 1.0,         // cooldown between change-direction plays (seconds)
-  startTime: 0.55,          // trimmed start: plant entering the cut (seconds)
-  turnStartTime: 1.05,      // clip time when turn begins and acceleration toward cursor starts
-  endTime: 1.75,            // trimmed end exiting the turn (seconds)
-  timeScale: 1.5,           // (1.75 - 0.55) / 1.5 = 0.80s total state duration
-  decelSec: 0.2,            // decelerate to zero within 0.2s on start
-  crossfade: 0.2,           // start crossfading to Running 0.2s before trimmed end
+  startTime: 0.65,          // trimmed start: plant entering the cut (seconds)
+  endTime: 1.35,            // trimmed end: push-off out of the cut (seconds)
+  timeScale: 1.4,           // (1.35 - 0.65) / 1.4 = 0.50s total plant & push-off
+  rotateDurSec: 0.35,       // ease parent group rotation to new direction over 0.35s
+  decelSec: 0.16,           // slow to near zero at the start before pushing off
+  crossfade: 0.14,          // smooth crossfade into/out of Running.fbx (seconds)
   runMatchTime: 0.12,       // Running.fbx start frame matching leading left foot pose
   minExitRunTimeScale: 0.7, // minimum Running timeScale when exiting changeDir
   lookFadeInSec: 0.4        // fade head/chest tracking weight back in after changeDir

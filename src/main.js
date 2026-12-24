@@ -749,18 +749,13 @@ async function init() {
         setState('run', { timeScale: Math.max(0.45, runTimeScale) });
       }
     } else if (finishedKey === 'changeDir') {
+      // Parent group already owns the eased yaw; no hip-yaw transfer needed
       changeDirCooldownUntil = elapsed + CHANGE_DIRECTION.cooldownSec;
-      turnBlendActive = true;
-      turnBlendElapsed = 0;
-      turnBlendDur = CHANGE_DIRECTION.crossfade;
-      turnBlendClipKey = 'changeDir';
-      turnBlendHoldWorldYaw = changeDirStartYaw;
-      turnBlendStartGroupYaw = characterGroup.rotation.y;
-      turnBlendStartClipHipYaw = hipsBone
-        ? shortestAngleDelta(0, hipEulerTmp.setFromQuaternion(hipsBone.quaternion, 'YXZ').y)
-        : 0;
-      turnBlendGroupDelta = turnBlendStartClipHipYaw;
-      targetYaw = changeDirTargetYaw;
+      const finalYaw = changeDirStartYaw + changeDirDeltaYaw;
+      characterGroup.rotation.y = finalYaw;
+      smoothYaw = finalYaw;
+      assets.root.rotation.y = 0;
+      targetYaw = finalYaw;
       if (ptr.hasMoved) updateChestGoalFromCursor();
       smoothedSpeed = Math.hypot(vel.x, vel.y);
       reactions.resetLookFade(CHANGE_DIRECTION.lookFadeInSec);
@@ -984,6 +979,7 @@ async function init() {
   let changeDirElapsed = 0;
   let changeDirStartYaw = 0;
   let changeDirTargetYaw = 0;
+  let changeDirDeltaYaw = 0;
   const changeDirStartVel = new THREE.Vector3();
   const changeDirTargetDir = new THREE.Vector2(1, 0);
   const moveDirHistory = []; // [{ t, dx, dy }] within CHANGE_DIRECTION.windowSec
@@ -1188,15 +1184,21 @@ async function init() {
     const len = Math.hypot(dirX, dirY) || 1;
     changeDirTargetDir.set(dirX / len, dirY / len);
     changeDirTargetYaw = Math.atan2(changeDirTargetDir.x, Math.max(0.28, Math.abs(changeDirTargetDir.y) * 0.45));
+    changeDirDeltaYaw = shortestAngleDelta(changeDirStartYaw, changeDirTargetYaw);
     changeDirCooldownUntil = elapsed + CHANGE_DIRECTION.cooldownSec;
     moveDirHistory.length = 0;
     reboundGoal = null;
     pendingArrivalAction = null;
+    turnBlendActive = false;
+    // Hand ownership of yaw to characterGroup immediately with zero snap
+    characterGroup.rotation.y = changeDirStartYaw;
+    assets.root.rotation.y = 0;
     reactions.clearLookAngles();
     return setState('changeDir', {
       force,
       startTime: CHANGE_DIRECTION.startTime,
-      timeScale: CHANGE_DIRECTION.timeScale
+      timeScale: CHANGE_DIRECTION.timeScale,
+      fadeDur: CHANGE_DIRECTION.crossfade
     });
   }
 
@@ -2320,26 +2322,21 @@ async function init() {
       characterGroup.position.x = clampedPos.x;
       characterGroup.position.y = clampedPos.y;
     } else if (currentKey === 'changeDir' && actionLocked && currentAction) {
-      // Decelerate to zero within 0.2s, never drift away after, accelerate toward cursor only once turning starts
+      // Short plant & push-off (~0.5s): parent group eases shortest-angle yaw over 0.35s, hips have zero yaw
       changeDirElapsed += dt;
-      if (ptr.hasMoved) {
-        updateChestGoalFromCursor();
-        const gx = goalPos.x - characterGroup.position.x;
-        const gy = goalPos.y - characterGroup.position.y;
-        const gDist = Math.hypot(gx, gy);
-        if (gDist > runStartDist) {
-          changeDirTargetDir.set(gx / gDist, gy / gDist);
-          changeDirTargetYaw = Math.atan2(changeDirTargetDir.x, Math.max(0.28, Math.abs(changeDirTargetDir.y) * 0.45));
-        }
-      }
+      const rotU = THREE.MathUtils.clamp(changeDirElapsed / Math.max(0.01, CHANGE_DIRECTION.rotateDurSec), 0, 1);
+      const rotEased = rotU * rotU * (3 - 2 * rotU);
+      const newYaw = changeDirStartYaw + changeDirDeltaYaw * rotEased;
+      characterGroup.rotation.y = newYaw;
+      smoothYaw = newYaw;
+      assets.root.rotation.y = 0;
+
       if (changeDirElapsed < CHANGE_DIRECTION.decelSec) {
         const decelFrac = 1.0 - changeDirElapsed / CHANGE_DIRECTION.decelSec;
         vel.copy(changeDirStartVel).multiplyScalar(decelFrac * decelFrac);
-      } else if (currentAction.time < CHANGE_DIRECTION.turnStartTime) {
-        vel.set(0, 0, 0);
       } else {
-        const accelSpan = Math.max(0.05, CHANGE_DIRECTION.endTime - CHANGE_DIRECTION.turnStartTime);
-        const accelU = THREE.MathUtils.clamp((currentAction.time - CHANGE_DIRECTION.turnStartTime) / accelSpan, 0, 1);
+        const totalDur = Math.max(0.05, (CHANGE_DIRECTION.endTime - CHANGE_DIRECTION.startTime) / CHANGE_DIRECTION.timeScale);
+        const accelU = THREE.MathUtils.clamp((changeDirElapsed - CHANGE_DIRECTION.decelSec) / Math.max(0.05, totalDur - CHANGE_DIRECTION.decelSec), 0, 1);
         const s = accelU * accelU * (3 - 2 * accelU);
         const targetSpd = maxRunSpeed * s;
         vel.set(changeDirTargetDir.x * targetSpd, changeDirTargetDir.y * targetSpd, 0);
@@ -2369,16 +2366,16 @@ async function init() {
     const targetCrumble = isCrumbled ? 1.0 : 0.0;
     crumble += (targetCrumble - crumble) * (1 - Math.exp(-dt * (isCrumbled ? CRUMBLE.fallRate : CRUMBLE.reformRate)));
 
-    // 2. Smooth rotation & blended hip-yaw parent-group handover (linear during changeDir crossfade to match mixer weight)
+    // 2. Smooth rotation & blended hip-yaw handover (for turn180 only; changeDir rotates parent group directly)
     if (turnBlendActive) {
       turnBlendElapsed += dt;
       const rawB = Math.min(1.0, turnBlendElapsed / Math.max(0.01, turnBlendDur));
-      const b = turnBlendClipKey === 'changeDir' ? rawB : rawB * rawB * (3 - 2 * rawB);
+      const b = rawB * rawB * (3 - 2 * rawB);
       const groupAdded = turnBlendGroupDelta * b;
       characterGroup.rotation.y = turnBlendStartGroupYaw + groupAdded;
       smoothYaw = turnBlendHoldWorldYaw + groupAdded;
       assets.root.rotation.y = shortestAngleDelta(turnBlendStartGroupYaw, turnBlendHoldWorldYaw);
-      if (hipsBone && turnBlendClipKey !== 'changeDir') {
+      if (hipsBone) {
         // Cancel residual clip hip yaw smoothly in lockstep with parent group takeover and crossfade weight
         const blendAction = actions[turnBlendClipKey];
         const wTurn = blendAction ? blendAction.getEffectiveWeight() : 0;

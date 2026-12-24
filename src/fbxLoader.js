@@ -461,6 +461,7 @@ export async function loadMixamoAssets(onProgress) {
         loadedFiles.drunkTurnRight = loadedName;
         stripHipYaw(processed);
       }
+      if (key === 'changeDir') stripHipYaw(processed);
       if (key === 'fight2') removeHipYawDrift(processed);
       processed.name = key;
       clips[key] = processed;
