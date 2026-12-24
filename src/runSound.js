@@ -96,7 +96,8 @@ export function createRunSound() {
   const punchActiveSources = new Set();
   let punchStats = { loaded: false, rawDuration: 0, trimmedDuration: 0, trimmedStartMs: 0, error: null };
 
-  let enabled = false;
+  let enabled = true;
+  let unlocked = false;
   let paused = false;
   let playing = false;
   let fadingOut = false;
@@ -177,7 +178,7 @@ export function createRunSound() {
   }
 
   function playPunch() {
-    if (!enabled || paused) return;
+    if (!enabled || !unlocked || paused) return;
     const c = ensureContext();
     if (!c || !punchGainNode) return;
     const launch = (buf) => {
@@ -292,7 +293,7 @@ export function createRunSound() {
   }
 
   function playLaughOnce() {
-    if (!enabled || paused) return;
+    if (!enabled || !unlocked || paused) return;
     const c = ensureContext();
     if (!c || !laughGainNode) return;
     stopLaughNow();
@@ -393,7 +394,7 @@ export function createRunSound() {
   }
 
   function startLoop() {
-    if (!ctx || !gainNode || !trimmedBuffer || paused || !enabled) return;
+    if (!ctx || !gainNode || !trimmedBuffer || paused || !enabled || !unlocked) return;
     if (stopTimer) {
       clearTimeout(stopTimer);
       stopTimer = null;
@@ -440,9 +441,31 @@ export function createRunSound() {
     }, Math.ceil(dur * 1000) + 30);
   }
 
+  async function unlock() {
+    if (unlocked) return true;
+    const c = ensureContext();
+    if (!c) return false;
+    unlocked = true;
+    if (c.state === 'suspended' && !paused) {
+      try {
+        await c.resume();
+      } catch {
+        // Ignore resume failure
+      }
+    }
+    if (enabled) {
+      await Promise.all([loadBuffer(), loadLaughBuffer(), loadPunchBuffer()]);
+    }
+    return true;
+  }
+
   async function setEnabled(nextEnabled) {
     enabled = Boolean(nextEnabled);
     if (enabled) {
+      if (!unlocked) {
+        await unlock();
+        return enabled;
+      }
       const c = ensureContext();
       if (c && c.state === 'suspended' && !paused) {
         try {
@@ -487,12 +510,12 @@ export function createRunSound() {
     }
   }
 
-  function update(shouldPlay, runTimeScale) {
-    if (!enabled || paused || !ctx || !trimmedBuffer) {
+  function update(shouldPlay, stepRate) {
+    if (!enabled || !unlocked || paused || !ctx || !trimmedBuffer) {
       if (source && !fadingOut) fadeOutAndStop(AUDIO.fadeOutSec);
       return;
     }
-    const clampedRate = Math.min(AUDIO.maxRate, Math.max(AUDIO.minRate, runTimeScale * AUDIO.baseRate));
+    const clampedRate = Math.min(AUDIO.maxRate, Math.max(AUDIO.minRate, stepRate));
     currentRate = clampedRate;
     if (shouldPlay) {
       if (!playing) startLoop();
@@ -518,6 +541,7 @@ export function createRunSound() {
   }
 
   return {
+    unlock,
     setEnabled,
     setPaused,
     update,
@@ -526,8 +550,10 @@ export function createRunSound() {
     playPunch,
     dispose,
     isEnabled: () => enabled,
+    isUnlocked: () => unlocked,
     getState: () => ({
       enabled,
+      unlocked,
       paused,
       playing,
       fadingOut,

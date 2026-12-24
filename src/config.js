@@ -134,7 +134,12 @@ export const FACE_HIT = {
 };
 
 export const IDLE_CYCLE = {
-  crossfade: 0.5        // crossfade between Idle.fbx and Idle 2.fbx before each ends (seconds)
+  idle1DurSec: 1.5,     // duration of first idle (Idle.fbx) before look-around (seconds)
+  idle2DurSec: 2.0,     // duration of look-around idle (Idle 2.fbx) before laugh (seconds)
+  idle2StartTime: 0.70, // trimmed start of short look to each side in Idle 2.fbx (seconds)
+  idle2EndTime: 3.30,   // trimmed end returning to forward pose in Idle 2.fbx (seconds)
+  idle2TimeScale: 1.3,  // (3.30 - 0.70) / 1.3 = 2.00s look-around
+  crossfade: 0.3        // crossfade between idle clips and into laugh (seconds)
 };
 
 export const IDLE_LAUGH = {
@@ -208,6 +213,8 @@ export const MOBILE = {
 export const AUDIO = {
   runVolume: 0.65,           // target volume for Running.fbx footsteps (0..1)
   baseRate: 1.0,             // playbackRate multiplier at run timeScale = 1.0
+  drunkBaseRate: 0.42,       // slower base playbackRate multiplier for drunk run & turns (keeps steps slower than normal run)
+  drunkRateVar: 0.05,        // ±5% unsteady playbackRate variation while drunk
   fadeInSec: 0.15,           // fade-in duration when entering Running.fbx (seconds)
   fadeOutSec: 0.2,           // fade-out duration when leaving Running.fbx (seconds)
   silenceThreshold: 0.008,   // PCM amplitude threshold for trimming start/end silence

@@ -32,6 +32,7 @@ const topLeftControlsEl = document.getElementById('top-left-controls');
 const manualBtnEl = document.getElementById('manual-btn');
 const soundBtnEl = document.getElementById('sound-btn');
 const soundBtnLabelEl = document.getElementById('sound-btn-label');
+const soundHintEl = document.getElementById('sound-hint');
 const manualPanelEl = document.getElementById('manual-panel');
 const manualBackBtnEl = document.getElementById('manual-back-btn');
 const manualScrollEl = document.getElementById('manual-scroll');
@@ -192,6 +193,34 @@ async function init() {
   }
 
   const runSound = createRunSound();
+  let suppressUnlockUp = false;
+  if (soundHintEl) {
+    soundHintEl.textContent = device.isTouchDevice ? 'Tap to enable sound' : 'Click to enable sound';
+  }
+  syncSoundButtonUI(true);
+
+  function hideSoundHint() {
+    if (soundHintEl) soundHintEl.classList.add('is-hidden');
+  }
+
+  // First click, touch, or key press anywhere unlocks audio without triggering any character action
+  function handleFirstUnlock(e) {
+    if (runSound.isUnlocked()) return;
+    const isUiBtn = Boolean(e.target && e.target.closest && e.target.closest('#sound-btn, #manual-btn, #manual-back-btn'));
+    hideSoundHint();
+    runSound.unlock();
+    if (!isUiBtn) {
+      suppressUnlockUp = true;
+      e.stopPropagation();
+      if (e.type === 'keydown' || (e.type === 'touchstart' && e.cancelable)) {
+        e.preventDefault();
+      }
+      setTimeout(() => { suppressUnlockUp = false; }, 450);
+    }
+  }
+  window.addEventListener('pointerdown', handleFirstUnlock, { capture: true });
+  window.addEventListener('touchstart', handleFirstUnlock, { capture: true, passive: false });
+  window.addEventListener('keydown', handleFirstUnlock, { capture: true });
 
   function syncSoundButtonUI(on) {
     if (!soundBtnEl) return;
@@ -256,6 +285,7 @@ async function init() {
     soundBtnEl.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      hideSoundHint();
       const nextOn = !runSound.isEnabled();
       syncSoundButtonUI(nextOn);
       runSound.setEnabled(nextOn);
@@ -682,8 +712,9 @@ async function init() {
   }
 
   let currentKey = 'idle';
-  let idleClipKey = 'idle';     // alternates between 'idle' (Idle.fbx) and 'idle2' (Idle 2.fbx)
-  let idleCycleCount = 0;       // counts completed idle clips since entering idle (laugh waits for >= 2)
+  let idleClipKey = 'idle';     // alternates between 'idle' (Idle.fbx) and 'idle2' (Idle 2.fbx look-around)
+  let idleCycleCount = 0;       // counts completed idle segments since entering idle (laugh waits for >= 2)
+  let idleClipElapsed = 0;      // time spent in the current idle clip segment (s)
   let idleMovedSinceCycle = false;
   let fightClipKey = 'fight';   // alternates between 'fight' (Jab Cross.fbx) and 'fight2' (Fist Fight A.fbx)
   let fightCycleCount = 0;      // counts completed fight clips in the current fight
@@ -831,11 +862,17 @@ async function init() {
     const fadeDur = IDLE_CYCLE.crossfade;
     idleCycleCount++;
     idleClipKey = nextClipKey;
+    idleClipElapsed = 0;
 
     next.enabled = true;
     next.reset();
     next.setEffectiveWeight(1);
-    next.setEffectiveTimeScale(1);
+    if (nextClipKey === 'idle2') {
+      next.time = IDLE_CYCLE.idle2StartTime;
+      next.setEffectiveTimeScale(IDLE_CYCLE.idle2TimeScale);
+    } else {
+      next.setEffectiveTimeScale(1);
+    }
     next.play();
 
     if (prev && prev !== next) {
@@ -914,6 +951,7 @@ async function init() {
     if (nextKey === 'idle') {
       idleClipKey = 'idle';
       idleCycleCount = 0;
+      idleClipElapsed = 0;
       idleMovedSinceCycle = false;
     } else if (nextKey === 'fight') {
       // Every new fight starts with Jab Cross.fbx
@@ -1425,6 +1463,11 @@ async function init() {
 
   window.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') return;
+    if (suppressUnlockUp) {
+      suppressUnlockUp = false;
+      ptr.leftDown = false;
+      return;
+    }
     if (e.button === 0) {
       const heldMs = performance.now() - ptr.leftDownAt;
       ptr.leftDown = false;
@@ -1839,10 +1882,24 @@ async function init() {
         }
       }
     } else if (currentKey === 'idle' && !actionLocked && !isCrumbled && currentAction && actions.idle2) {
-      // Crossfade to the alternate idle clip just before this clip ends (without leaving 'idle' state)
-      const clipDur = assets.clips[idleClipKey]?.duration || 4.0;
-      if (currentAction.time >= Math.max(0.1, clipDur - IDLE_CYCLE.crossfade)) {
+      // Short idle sequence (~3.5s total): Idle.fbx (1.5s) -> trimmed Idle 2.fbx look-around (2.0s) -> Laugh
+      idleClipElapsed += dt;
+      if (idleClipKey === 'idle' && idleClipElapsed >= IDLE_CYCLE.idle1DurSec) {
         advanceIdleClip();
+      } else if (idleClipKey === 'idle2' && idleClipElapsed >= IDLE_CYCLE.idle2DurSec) {
+        idleCycleCount = Math.max(idleCycleCount, 2);
+        const curNearForFight =
+          FEATURES.enableFight &&
+          Boolean(actions.fight) &&
+          ptr.hasMoved &&
+          cursorMovedWhileIdle &&
+          bodyDistPxCheck() <= scaledPx(FIGHT.enterPx);
+        if (FEATURES.enableIdleLaugh && actions.laugh && introProgress >= 1.0 && !idleMovedSinceCycle && !curNearForFight) {
+          console.log(`[TRIGGER LAUGH] idleCycleCount=${idleCycleCount} idleLaughTimer=${idleLaughTimer.toFixed(2)}`);
+          startLaugh(false, false);
+        } else {
+          advanceIdleClip();
+        }
       }
     } else if (currentKey === 'fight' && !actionLocked && currentAction && actions.fight2) {
       // Crossfade to the alternate fight clip just before this clip ends (without leaving 'fight' state)
@@ -1892,13 +1949,14 @@ async function init() {
     }
 
     // Measure body-to-cursor distance every frame (from body, never fist) BEFORE any lock or preview!
-    const bodyDistWorld = ptr.hasMoved
-      ? Math.hypot(
-          cursorWorld.x - characterGroup.position.x,
-          cursorWorld.y - (characterGroup.position.y + stableChestOffsetY)
-        )
-      : 0;
-    const bodyDistPx = bodyDistWorld / Math.max(pxToWorld, 1e-5);
+    function bodyDistPxCheck() {
+      if (!ptr.hasMoved) return 0;
+      return Math.hypot(
+        cursorWorld.x - characterGroup.position.x,
+        cursorWorld.y - (characterGroup.position.y + stableChestOffsetY)
+      ) / Math.max(pxToWorld, 1e-5);
+    }
+    const bodyDistPx = bodyDistPxCheck();
 
     // Stop fight immediately if cursor went beyond exitPx
     if (currentKey === 'fight' && ptr.hasMoved && bodyDistPx > scaledPx(FIGHT.exitPx)) {
@@ -2413,17 +2471,23 @@ async function init() {
     characterGroup.updateMatrixWorld(true);
     const floorY = characterGroup.position.y - charHeight * 0.5;
     particleHuman.update(elapsed, introProgress, crumble, floorY, true);
-    // Running sound plays ONLY when Running.fbx is the active animation clip
+    // Running sound plays during Running.fbx AND drunk run / drunk turns (looping seamlessly, unsteady wobble while drunk)
+    const isDrunkFootstep =
+      currentKey === 'drunk' ||
+      currentKey === 'drunkTurnLeft' ||
+      currentKey === 'drunkTurnRight';
     const playRunAudio =
       !manualOpen &&
       !document.hidden &&
       isReady &&
       introProgress >= 0.88 &&
-      currentKey === 'run' &&
-      !actionLocked &&
+      ((currentKey === 'run' && !actionLocked) || isDrunkFootstep) &&
       !isCrumbled &&
       smoothedSpeed > minMoveSpeed;
-    runSound.update(playRunAudio, runTimeScale);
+    const activeStepRate = isDrunkFootstep
+      ? drunkTimeScale * AUDIO.drunkBaseRate * (1 + Math.sin(elapsed * 7.3) * Math.sin(elapsed * 2.9) * AUDIO.drunkRateVar)
+      : runTimeScale * AUDIO.baseRate;
+    runSound.update(playRunAudio, activeStepRate);
     // Fade laugh sound out over 0.2s if laugh is interrupted, leaves state, or clip ends while sound is longer
     if (currentKey !== 'laugh' || manualOpen || document.hidden) {
       runSound.stopLaugh();
