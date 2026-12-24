@@ -18,6 +18,7 @@ const ACTIVE_MODELS = [
   'Drunk Running Left Turn.fbx',
   'Jab Cross.fbx',
   'Fist Fight A.fbx',
+  'Zombie Reaction Hit.fbx',
   'Laughing.fbx'
 ];
 

@@ -170,7 +170,8 @@ export function createProceduralReactions(bones) {
       currentKey !== 'turn180' &&
       currentKey !== 'changeDir' &&
       currentKey !== 'laugh' &&
-      currentKey !== 'fight';
+      currentKey !== 'fight' &&
+      currentKey !== 'hit';
 
     // 1. Gentle breathing when idle
     const targetBreathW = currentKey === 'idle' && reactionsAllowed ? 1.0 : 0.0;
@@ -226,7 +227,7 @@ export function createProceduralReactions(bones) {
     }
 
     // 3. Chest & head turn to watch the cursor with natural angle and rotation-speed limits
-    const disableLookState = currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight';
+    const disableLookState = currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight' || currentKey === 'hit';
     const targetLookW = (currentKey === 'idle' || currentKey === 'run' || currentKey === 'tired' || currentKey === 'drunk') && reactionsAllowed && hasMoved ? 1.0 : 0.0;
     if (disableLookState) {
       clearLookAngles();

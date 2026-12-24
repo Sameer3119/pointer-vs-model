@@ -7,6 +7,7 @@ export const FEATURES = {
   enableTired: true,            // play Running Tired.fbx when cursor stays far away
   enableDrunkRun: true,         // play Drunk Running Left Turn.fbx after 5s continuous running
   enableFight: true,            // play Jab Cross.fbx when cursor stays still near him
+  enableFaceHit: true,          // play Zombie Reaction Hit.fbx when shaking cursor near head
   enableIdleLaugh: true,        // play Laughing.fbx after 3s idle
   enableClickCatch: false,      // single click -> run to spot, then Goalkeeper Catch
   enableDoubleClickKick: false, // double click -> run short, face spot, then Drop Kick
@@ -114,6 +115,16 @@ export const FIGHT = {
   cycleCrossfade: 0.25,   // crossfade between Jab Cross.fbx and Fist Fight A.fbx (seconds)
   upperPitchMaxDeg: 22,   // max upper-body tilt up/down toward cursor height
   upperPitchRate: 9.0     // smooth damping rate for upper-body tilt
+};
+
+export const FACE_HIT = {
+  radiusPx: 80,           // cursor must be within 80px of live mixamorig Head screen position
+  shakeCount: 3,          // left-right direction changes required to trigger
+  windowSec: 0.8,         // time window for accumulating direction changes (seconds)
+  cooldownSec: 2.0,       // cooldown after the reaction finishes (seconds)
+  crossfade: 0.15,        // crossfade into/out of Zombie Reaction Hit.fbx (seconds)
+  lookFadeInSec: 0.4,     // fade head/chest tracking weight back in afterwards (seconds)
+  turnTowardMaxDeg: 25    // turn slightly toward the cursor on hit
 };
 
 export const IDLE_CYCLE = {

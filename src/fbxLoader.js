@@ -17,6 +17,7 @@ export const MODEL_FILES = {
   drunk: 'Drunk Running Left Turn.fbx',
   fight: 'Jab Cross.fbx',
   fight2: 'Fist Fight A.fbx',
+  hit: 'Zombie Reaction Hit.fbx',
   laugh: 'Laughing.fbx',
   lookBack: 'Look Over Shoulder.fbx',
   dodge: 'Dodging.fbx',
@@ -35,7 +36,8 @@ const MODEL_CANDIDATES = {
   tired: ['Running Tired.fbx', 'Running_Tired.fbx'],
   drunk: ['Drunk Running Left Turn.fbx', 'Drunk_Running_Left_Turn.fbx'],
   fight: ['Jab Cross.fbx', 'Jab_Cross.fbx'],
-  fight2: ['Fist Fight A.fbx', 'Fist_Fight_A.fbx']
+  fight2: ['Fist Fight A.fbx', 'Fist_Fight_A.fbx'],
+  hit: ['Zombie Reaction Hit.fbx', 'Zombie_Reaction_Hit.fbx']
 };
 
 // Measure furthest forward punching-hand reach (+Z) and vertical height (+Y) in normalized character heights
@@ -235,7 +237,7 @@ export async function loadMixamoAssets(onProgress) {
     : '/';
   const baseUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}models/`;
 
-  const coreKeys = new Set(['idle2', 'run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'fight2', 'laugh']);
+  const coreKeys = new Set(['idle2', 'run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'fight2', 'hit', 'laugh']);
   const entries = Object.entries(MODEL_FILES).filter(([k]) => {
     if (k === 'idle') return false;
     if (coreKeys.has(k)) return true;

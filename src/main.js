@@ -7,7 +7,7 @@
 // - Procedural layer: head watches cursor, slight lean while running, subtle breathing when idle.
 
 import * as THREE from 'three';
-import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, FIGHT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
+import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
@@ -310,7 +310,7 @@ async function init() {
       `state: ${stateTag}${flags.length ? ' [' + flags.join(',') + ']' : ''}\n` +
       `clip:  ${clipFile}  t=${actTime}s  ${tsVal}x  runTime=${runTime.toFixed(1)}s\n` +
       `head:  ${rs.headLookDeg[0]}°,${rs.headLookDeg[1]}°  chest: ${rs.chestLookDeg[0]}°,${rs.chestLookDeg[1]}°\n` +
-      `dist: ${Math.round(bodyDistPx)}px  idle: ${idleLaughTimer.toFixed(1)}s (${idleCycleCount}/2)  still: ${cursorStillSec.toFixed(1)}s  (T/D/R/K/L/J, H)`;
+      `dist: ${Math.round(bodyDistPx)}px  idle: ${idleLaughTimer.toFixed(1)}s (${idleCycleCount}/2)  still: ${cursorStillSec.toFixed(1)}s  (T/D/R/K/L/J/Z, H)`;
   }
 
   const particleHuman = createParticleHuman(characterGroup, scene, assets.root, assets.skinnedMeshes, {
@@ -388,10 +388,20 @@ async function init() {
     return outVec;
   }
 
+  function getLiveHeadPx() {
+    characterGroup.updateMatrixWorld(true);
+    if (headBone) {
+      headBone.getWorldPosition(headWorldTmp);
+      return worldToScreenPx(headWorldTmp);
+    }
+    headWorldTmp.set(characterGroup.position.x, characterGroup.position.y + charHeight * 0.44, characterGroup.position.z);
+    return worldToScreenPx(headWorldTmp);
+  }
+
   // Build AnimationMixer & actions
   const mixer = new THREE.AnimationMixer(assets.root);
   const actions = {};
-  const oneShotKeys = new Set(['turn180', 'changeDir', 'laugh', 'dodge', 'catch', 'kick', 'standUp']);
+  const oneShotKeys = new Set(['turn180', 'changeDir', 'hit', 'laugh', 'dodge', 'catch', 'kick', 'standUp']);
 
   for (const [key, clip] of Object.entries(assets.clips)) {
     const act = mixer.clipAction(clip);
@@ -426,6 +436,7 @@ async function init() {
     if (toKey === 'tired' || fromKey === 'tired') return TIRED.crossfade;
     if (toKey === 'drunk' || fromKey === 'drunk') return DRUNK.crossfade;
     if (toKey === 'fight' || fromKey === 'fight') return FIGHT.crossfade;
+    if (toKey === 'hit' || fromKey === 'hit') return FACE_HIT.crossfade;
     if (toKey === 'laugh' || fromKey === 'laugh') return IDLE_LAUGH.crossfade;
     if (toKey === 'changeDir' || fromKey === 'changeDir') return CHANGE_DIRECTION.crossfade;
     return TRANSITIONS.default;
@@ -434,6 +445,7 @@ async function init() {
   function getExitFadeDuration(key) {
     if (key === 'turn180') return TRANSITIONS.turnToRun;
     if (key === 'changeDir') return CHANGE_DIRECTION.crossfade;
+    if (key === 'hit') return FACE_HIT.crossfade;
     if (key === 'laugh') return IDLE_LAUGH.crossfade;
     return TRANSITIONS.default;
   }
@@ -503,6 +515,15 @@ async function init() {
           fadeDur: CHANGE_DIRECTION.crossfade
         });
       }
+    } else if (finishedKey === 'hit') {
+      hitPreviewActive = false;
+      idleLaughTimer = 0;
+      idleTime = 0;
+      cursorStillSec = 0;
+      cursorMovedWhileIdle = false;
+      targetYaw = 0;
+      reactions.resetLookFade(FACE_HIT.lookFadeInSec);
+      setState('idle', { fadeDur: FACE_HIT.crossfade });
     } else if (finishedKey === 'laugh') {
       laughPreviewActive = false;
       idleLaughTimer = 0;
@@ -690,10 +711,110 @@ async function init() {
   let wasIdleForFight = false;
   let fightSide = -1; // -1: facing RIGHT; +1: facing LEFT
   let fightPreviewActive = false;
+  let hitPreviewActive = false;
+  let hitCooldownUntil = 0;
+  let lastFaceShakeX = null;
+  let lastFaceShakeDir = 0;
+  let lastFaceShakeMoveAt = -999;
+  const faceShakeReversals = [];
   let tiredPreviewActive = false;
   let drunkPreviewActive = false;
   let laughPreviewActive = false;
   let smoothedSpeed = 0;
+
+  function startHit(force = false, preview = false) {
+    if (!actions.hit) return false;
+    turnBlendActive = false;
+    reboundGoal = null;
+    edgeWaitForMove = false;
+    tiredPreviewActive = false;
+    drunkPreviewActive = false;
+    laughPreviewActive = false;
+    fightPreviewActive = false;
+    hitPreviewActive = preview;
+    pendingArrivalAction = null;
+    pendingFaceTarget = null;
+    idleLaughTimer = 0;
+    idleTime = 0;
+    cursorStillSec = 0;
+    cursorMovedWhileIdle = false;
+    vel.set(0, 0, 0);
+    smoothedSpeed = 0;
+    faceShakeReversals.length = 0;
+    lastFaceShakeDir = 0;
+    lastFaceShakeX = null;
+    lastFaceShakeMoveAt = -999;
+    hitCooldownUntil = elapsed + (assets.clips.hit?.duration || 2.0) + FACE_HIT.cooldownSec;
+    const dx = cursorWorld.x - characterGroup.position.x;
+    const maxTurnRad = THREE.MathUtils.degToRad(FACE_HIT.turnTowardMaxDeg);
+    if (Math.abs(dx) > 0.01) {
+      targetYaw = THREE.MathUtils.clamp(Math.atan2(dx, Math.max(charHeight * 0.4, 0.35)), -maxTurnRad, maxTurnRad);
+    } else {
+      targetYaw = 0;
+    }
+    reactions.clearLookAngles();
+    console.log(`[TRIGGER HIT] preview=${preview} cooldownUntil=${hitCooldownUntil.toFixed(2)}`);
+    return setState('hit', { force, startTime: 0, fadeDur: FACE_HIT.crossfade });
+  }
+
+  function checkFaceShake(clientX, clientY) {
+    while (faceShakeReversals.length && elapsed - faceShakeReversals[0] > FACE_HIT.windowSec) {
+      faceShakeReversals.shift();
+    }
+    const allowedState = currentKey === 'idle' || currentKey === 'laugh' || currentKey === 'fight';
+    if (
+      !FEATURES.enableFaceHit ||
+      !actions.hit ||
+      !allowedState ||
+      prefersReduced ||
+      introProgress < 0.85 ||
+      isCrumbled ||
+      elapsed < hitCooldownUntil
+    ) {
+      lastFaceShakeX = null;
+      lastFaceShakeDir = 0;
+      faceShakeReversals.length = 0;
+      return false;
+    }
+    const hp = getLiveHeadPx();
+    const headDistPx = Math.hypot(clientX - hp.x, clientY - hp.y);
+    if (headDistPx > FACE_HIT.radiusPx) {
+      lastFaceShakeX = null;
+      lastFaceShakeDir = 0;
+      faceShakeReversals.length = 0;
+      return false;
+    }
+    if (lastFaceShakeX !== null) {
+      const dx = clientX - lastFaceShakeX;
+      if (Math.abs(dx) >= 2) {
+        lastFaceShakeMoveAt = elapsed;
+        const dir = Math.sign(dx);
+        if (lastFaceShakeDir !== 0 && dir !== lastFaceShakeDir) {
+          faceShakeReversals.push(elapsed);
+          while (faceShakeReversals.length && elapsed - faceShakeReversals[0] > FACE_HIT.windowSec) {
+            faceShakeReversals.shift();
+          }
+          if (faceShakeReversals.length >= FACE_HIT.shakeCount) {
+            startHit(true, false);
+            return true;
+          }
+        }
+        lastFaceShakeDir = dir;
+        lastFaceShakeX = clientX;
+      }
+    } else {
+      lastFaceShakeX = clientX;
+      lastFaceShakeMoveAt = elapsed;
+    }
+    return false;
+  }
+
+  function isActivelyNearHeadForShake() {
+    if (!FEATURES.enableFaceHit || !actions.hit || !ptr.hasMoved || elapsed < hitCooldownUntil) return false;
+    if (elapsed - lastFaceShakeMoveAt > 0.35) return false;
+    const hp = getLiveHeadPx();
+    return Math.hypot(cursorPx.x - hp.x, cursorPx.y - hp.y) <= FACE_HIT.radiusPx;
+  }
 
   function stopFightToIdle(reason) {
     if (currentKey !== 'fight') return;
@@ -798,6 +919,18 @@ async function init() {
     cursorPx.x = clientX;
     cursorPx.y = clientY;
     lastMovePerf = nowPerf;
+    const rawW = screenToWorldOnPlane(clientX, clientY, tmpPointerWorld);
+    prevCursorWorld.copy(cursorWorld);
+    cursorWorld.set(rawW.x, rawW.y, 0);
+
+    // Check head-shake trigger BEFORE fight-exit or actionLocked guards so idle/laugh/fight stop immediately
+    const faceHitTriggered = checkFaceShake(clientX, clientY);
+    if (faceHitTriggered) {
+      ptr.hasMoved = true;
+      markActive();
+      return;
+    }
+
     const movedSinceAnchorPx = Math.hypot(clientX - cursorStillAnchorPx.x, clientY - cursorStillAnchorPx.y);
     if (movedSinceAnchorPx > FIGHT.stillMovePx) {
       cursorStillAnchorPx.x = clientX;
@@ -806,17 +939,13 @@ async function init() {
       if (currentKey === 'idle') {
         cursorMovedWhileIdle = true;
         idleMovedSinceCycle = true;
-      } else if (currentKey === 'fight') {
+      } else if (currentKey === 'fight' && !isActivelyNearHeadForShake()) {
         stopFightToIdle(`cursor moved ${Math.round(movedSinceAnchorPx)}px`);
       }
     }
     if (edgeWaitForMove && Math.hypot(clientX - edgeCursorPx.x, clientY - edgeCursorPx.y) > 25) {
       edgeWaitForMove = false;
     }
-
-    const rawW = screenToWorldOnPlane(clientX, clientY, tmpPointerWorld);
-    prevCursorWorld.copy(cursorWorld);
-    cursorWorld.set(rawW.x, rawW.y, 0);
 
     const prevDistToChar = prevCursorWorld.distanceTo(characterGroup.position);
     const curDistToChar = cursorWorld.distanceTo(characterGroup.position);
@@ -1068,6 +1197,13 @@ async function init() {
       targetYaw = fightSide < 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       reactions.clearLookAngles();
       setState('fight', { force: true, startTime: 0, fadeDur: FIGHT.crossfade });
+    } else if (k === 'z') {
+      if (!actions.hit) {
+        console.error('[KEY Z] hit clip is not loaded');
+        return;
+      }
+      console.log('[TRIGGER KEY Z] Previewing hit');
+      startHit(true, true);
     } else if (k === 'h') {
       debugVisible = !debugVisible;
       debugLabel.style.display = debugVisible ? 'block' : 'none';
@@ -1380,8 +1516,8 @@ async function init() {
       cursorStillSec += dt;
     }
 
-    // Interrupt Laughing immediately if the cursor moves away
-    if (currentKey === 'laugh' && actionLocked && !laughPreviewActive && ptr.hasMoved && introProgress >= 0.88) {
+    // Interrupt Laughing immediately if the cursor moves away (unless actively shaking near his head)
+    if (currentKey === 'laugh' && actionLocked && !laughPreviewActive && ptr.hasMoved && introProgress >= 0.88 && !isActivelyNearHeadForShake()) {
       updateChestGoalFromCursor();
       const lDist = Math.hypot(goalPos.x - characterGroup.position.x, goalPos.y - characterGroup.position.y);
       if (lDist > runStartDist) {
@@ -1422,7 +1558,7 @@ async function init() {
       } else if (nearForFight) {
         idleLaughTimer = 0;
       }
-    } else if (currentKey === 'turn180' || currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight') {
+    } else if (currentKey === 'turn180' || currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight' || currentKey === 'hit') {
       idleTime = 0;
       idleLaughTimer = 0;
     } else if ((currentKey === 'run' || currentKey === 'tired') && !actionLocked && !tiredPreviewActive && !drunkPreviewActive) {
@@ -1491,10 +1627,12 @@ async function init() {
         currentKey === 'idle' &&
         cursorMovedWhileIdle &&
         bodyDistPx <= FIGHT.enterPx;
+      const shakingNearFace = currentKey === 'idle' && isActivelyNearHeadForShake();
       const wantsRun =
         hasRunClip &&
         !edgeWaitForMove &&
         !waitingToFight &&
+        !shakingNearFace &&
         (isLocomoting ? dist > runStopDist : dist > runStartDist);
 
       // Compute edge-turn check (Priority 1: Turn 180)
@@ -1890,6 +2028,11 @@ async function init() {
         idleCycleCount,
         fightClipKey,
         fightCycleCount,
+        hitCooldownRemaining: Number(Math.max(0, hitCooldownUntil - elapsed).toFixed(2)),
+        faceShakeCount: faceShakeReversals.length,
+        headDistPx: ptr.hasMoved
+          ? Math.round((() => { const hp = getLiveHeadPx(); return Math.hypot(cursorPx.x - hp.x, cursorPx.y - hp.y); })())
+          : 0,
         clipTime: currentAction ? Number(currentAction.time.toFixed(2)) : 0,
         actionLocked,
         aimMode,
