@@ -65,6 +65,7 @@ export function createRunSound() {
     ? import.meta.env.BASE_URL
     : '/';
   const url = `${basePath.endsWith('/') ? basePath : `${basePath}/`}sounds/running.mp3`;
+  const laughUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}sounds/laugh.mp3`;
 
   let ctx = null;
   let gainNode = null;
@@ -72,6 +73,18 @@ export function createRunSound() {
   let trimmedBuffer = null;
   let loadPromise = null;
   let stopTimer = null;
+
+  // One-shot laugh sound sharing the same AudioContext (kept separate from running loop)
+  let laughGainNode = null;
+  let laughSource = null;
+  let laughBuffer = null;
+  let laughLoadPromise = null;
+  let laughStopTimer = null;
+  let laughDelayTimer = null;
+  let laughPlaying = false;
+  let laughFadingOut = false;
+  let laughPlayCount = 0;
+  let laughStats = { loaded: false, rawDuration: 0, trimmedDuration: 0, trimmedStartMs: 0, error: null };
 
   let enabled = false;
   let paused = false;
@@ -92,8 +105,139 @@ export function createRunSound() {
       gainNode = ctx.createGain();
       gainNode.gain.setValueAtTime(0, ctx.currentTime);
       gainNode.connect(ctx.destination);
+      laughGainNode = ctx.createGain();
+      laughGainNode.gain.setValueAtTime(0, ctx.currentTime);
+      laughGainNode.connect(ctx.destination);
     }
     return ctx;
+  }
+
+  function loadLaughBuffer() {
+    if (laughBuffer) return Promise.resolve(laughBuffer);
+    if (laughLoadPromise) return laughLoadPromise;
+    const c = ensureContext();
+    if (!c) return Promise.resolve(null);
+    laughLoadPromise = fetch(laughUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading ${laughUrl}`);
+        return res.arrayBuffer();
+      })
+      .then((ab) => c.decodeAudioData(ab))
+      .then((decoded) => {
+        const res = trimSilenceBuffer(c, decoded, AUDIO.silenceThreshold);
+        laughBuffer = res.buffer;
+        laughStats = {
+          loaded: true,
+          rawDuration: res.rawDuration,
+          trimmedDuration: res.trimmedDuration,
+          trimmedStartMs: res.trimmedStartMs,
+          error: null
+        };
+        console.log(
+          `[LAUGH SOUND LOADED] raw=${res.rawDuration}s trimmed=${res.trimmedDuration}s cutStart=${res.trimmedStartMs}ms`
+        );
+        return laughBuffer;
+      })
+      .catch((err) => {
+        laughStats.error = err?.message || String(err);
+        console.warn('[LAUGH SOUND ERROR]', laughStats.error);
+        laughLoadPromise = null;
+        return null;
+      });
+    return laughLoadPromise;
+  }
+
+  function stopLaughNow() {
+    if (laughDelayTimer) {
+      clearTimeout(laughDelayTimer);
+      laughDelayTimer = null;
+    }
+    if (laughStopTimer) {
+      clearTimeout(laughStopTimer);
+      laughStopTimer = null;
+    }
+    if (laughSource) {
+      try {
+        laughSource.stop();
+      } catch {
+        // Ignore already-stopped source
+      }
+      try {
+        laughSource.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      laughSource = null;
+    }
+    laughPlaying = false;
+    laughFadingOut = false;
+  }
+
+  function stopLaugh(dur = AUDIO.laughFadeOutSec) {
+    if (laughDelayTimer) {
+      clearTimeout(laughDelayTimer);
+      laughDelayTimer = null;
+    }
+    if (!ctx || !laughGainNode || !laughSource) {
+      laughPlaying = false;
+      laughFadingOut = false;
+      return;
+    }
+    if (laughFadingOut) return;
+    laughFadingOut = true;
+    laughPlaying = false;
+    const now = ctx.currentTime;
+    const g = laughGainNode.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + dur);
+    if (laughStopTimer) clearTimeout(laughStopTimer);
+    laughStopTimer = setTimeout(() => {
+      laughStopTimer = null;
+      if (laughFadingOut) stopLaughNow();
+    }, Math.ceil(dur * 1000) + 30);
+  }
+
+  function playLaughOnce() {
+    if (!enabled || paused) return;
+    const c = ensureContext();
+    if (!c || !laughGainNode) return;
+    stopLaughNow();
+    const launch = (buf) => {
+      if (!buf || !enabled || paused || !ctx || !laughGainNode) return;
+      const now = ctx.currentTime;
+      const s = ctx.createBufferSource();
+      s.buffer = buf;
+      s.loop = false;
+      s.connect(laughGainNode);
+      s.onended = () => {
+        if (laughSource === s) {
+          laughSource = null;
+          laughPlaying = false;
+          laughFadingOut = false;
+        }
+      };
+      laughGainNode.gain.cancelScheduledValues(now);
+      laughGainNode.gain.setValueAtTime(AUDIO.laughVolume, now);
+      laughSource = s;
+      laughPlaying = true;
+      laughFadingOut = false;
+      laughPlayCount++;
+      s.start(now);
+    };
+    const delayMs = Math.max(0, Math.round((AUDIO.laughStartOffsetSec || 0) * 1000));
+    const ready = laughBuffer ? Promise.resolve(laughBuffer) : loadLaughBuffer();
+    ready.then((buf) => {
+      if (!buf || !enabled || paused) return;
+      if (delayMs > 0) {
+        laughDelayTimer = setTimeout(() => {
+          laughDelayTimer = null;
+          launch(buf);
+        }, delayMs);
+      } else {
+        launch(buf);
+      }
+    });
   }
 
   function loadBuffer() {
@@ -214,9 +358,10 @@ export function createRunSound() {
           // Wait for next gesture
         }
       }
-      await loadBuffer();
+      await Promise.all([loadBuffer(), loadLaughBuffer()]);
     } else {
       fadeOutAndStop(AUDIO.fadeOutSec);
+      stopLaugh(AUDIO.laughFadeOutSec);
     }
     return enabled;
   }
@@ -233,6 +378,12 @@ export function createRunSound() {
         gainNode.gain.setValueAtTime(0, now);
       }
       stopSourceNow();
+      if (laughGainNode) {
+        const now = ctx.currentTime;
+        laughGainNode.gain.cancelScheduledValues(now);
+        laughGainNode.gain.setValueAtTime(0, now);
+      }
+      stopLaughNow();
       if (ctx.state === 'running') {
         ctx.suspend().catch(() => {});
       }
@@ -260,10 +411,12 @@ export function createRunSound() {
 
   function dispose() {
     stopSourceNow();
+    stopLaughNow();
     if (ctx) {
       ctx.close().catch(() => {});
       ctx = null;
       gainNode = null;
+      laughGainNode = null;
     }
   }
 
@@ -271,6 +424,8 @@ export function createRunSound() {
     setEnabled,
     setPaused,
     update,
+    playLaughOnce,
+    stopLaugh,
     dispose,
     isEnabled: () => enabled,
     getState: () => ({
@@ -281,6 +436,13 @@ export function createRunSound() {
       playbackRate: Number(currentRate.toFixed(3)),
       gainTarget: Number(currentGainTarget.toFixed(3)),
       url,
+      laugh: {
+        playing: laughPlaying,
+        fadingOut: laughFadingOut,
+        playCount: laughPlayCount,
+        url: laughUrl,
+        ...laughStats
+      },
       ...stats
     })
   };

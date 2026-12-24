@@ -1173,7 +1173,9 @@ async function init() {
     smoothedSpeed = 0;
     targetYaw = 0;
     reactions.clearLookAngles();
-    return setState('laugh', { force, startTime: 0, fadeDur: IDLE_LAUGH.crossfade });
+    const started = setState('laugh', { force, startTime: 0, fadeDur: IDLE_LAUGH.crossfade });
+    if (started) runSound.playLaughOnce();
+    return started;
   }
 
   function startChangeDirection(dirX, dirY, force = false) {
@@ -2410,6 +2412,15 @@ async function init() {
       !isCrumbled &&
       smoothedSpeed > minMoveSpeed;
     runSound.update(playRunAudio, runTimeScale);
+    // Fade laugh sound out over 0.2s if laugh is interrupted, leaves state, or clip ends while sound is longer
+    if (currentKey !== 'laugh' || manualOpen || document.hidden) {
+      runSound.stopLaugh();
+    } else if (currentAction) {
+      const laughDur = assets.clips.laugh?.duration || 9.77;
+      if (currentAction.time >= Math.max(0.1, laughDur - 0.25)) {
+        runSound.stopLaugh();
+      }
+    }
     updateDebugLabel();
     renderer.render(scene, camera);
 

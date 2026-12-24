@@ -212,7 +212,10 @@ export const AUDIO = {
   fadeOutSec: 0.2,           // fade-out duration when leaving Running.fbx (seconds)
   silenceThreshold: 0.008,   // PCM amplitude threshold for trimming start/end silence
   minRate: 0.55,             // minimum footstep playbackRate
-  maxRate: 2.2               // maximum footstep playbackRate
+  maxRate: 2.2,              // maximum footstep playbackRate
+  laughVolume: 0.72,         // target volume for Laughing.fbx laugh sound (0..1)
+  laughStartOffsetSec: 0.0,  // extra delay/offset after Laughing.fbx starts (seconds)
+  laughFadeOutSec: 0.2       // fade-out duration when laugh is interrupted or ends (seconds)
 };
 
 export const PARTICLES = {
