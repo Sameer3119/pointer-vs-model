@@ -66,6 +66,7 @@ export function createRunSound() {
     : '/';
   const url = `${basePath.endsWith('/') ? basePath : `${basePath}/`}sounds/running.mp3`;
   const laughUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}sounds/laugh.mp3`;
+  const punchUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}sounds/punch.mp3`;
 
   let ctx = null;
   let gainNode = null;
@@ -85,6 +86,15 @@ export function createRunSound() {
   let laughFadingOut = false;
   let laughPlayCount = 0;
   let laughStats = { loaded: false, rawDuration: 0, trimmedDuration: 0, trimmedStartMs: 0, error: null };
+
+  // One-shot punch sound sharing the same AudioContext (overlapping hits allowed, slight rate variation)
+  let punchGainNode = null;
+  let punchBuffer = null;
+  let punchLoadPromise = null;
+  let punchPlayCount = 0;
+  let punchLastRate = 1.0;
+  const punchActiveSources = new Set();
+  let punchStats = { loaded: false, rawDuration: 0, trimmedDuration: 0, trimmedStartMs: 0, error: null };
 
   let enabled = false;
   let paused = false;
@@ -108,8 +118,91 @@ export function createRunSound() {
       laughGainNode = ctx.createGain();
       laughGainNode.gain.setValueAtTime(0, ctx.currentTime);
       laughGainNode.connect(ctx.destination);
+      punchGainNode = ctx.createGain();
+      punchGainNode.gain.setValueAtTime(AUDIO.punchVolume, ctx.currentTime);
+      punchGainNode.connect(ctx.destination);
     }
     return ctx;
+  }
+
+  function loadPunchBuffer() {
+    if (punchBuffer) return Promise.resolve(punchBuffer);
+    if (punchLoadPromise) return punchLoadPromise;
+    const c = ensureContext();
+    if (!c) return Promise.resolve(null);
+    punchLoadPromise = fetch(punchUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading ${punchUrl}`);
+        return res.arrayBuffer();
+      })
+      .then((ab) => c.decodeAudioData(ab))
+      .then((decoded) => {
+        const res = trimSilenceBuffer(c, decoded, AUDIO.silenceThreshold);
+        punchBuffer = res.buffer;
+        punchStats = {
+          loaded: true,
+          rawDuration: res.rawDuration,
+          trimmedDuration: res.trimmedDuration,
+          trimmedStartMs: res.trimmedStartMs,
+          error: null
+        };
+        console.log(
+          `[PUNCH SOUND LOADED] raw=${res.rawDuration}s trimmed=${res.trimmedDuration}s cutStart=${res.trimmedStartMs}ms`
+        );
+        return punchBuffer;
+      })
+      .catch((err) => {
+        punchStats.error = err?.message || String(err);
+        console.warn('[PUNCH SOUND ERROR]', punchStats.error);
+        punchLoadPromise = null;
+        return null;
+      });
+    return punchLoadPromise;
+  }
+
+  function stopPunchesNow() {
+    for (const s of punchActiveSources) {
+      try {
+        s.stop();
+      } catch {
+        // Ignore already stopped
+      }
+      try {
+        s.disconnect();
+      } catch {
+        // Ignore disconnect
+      }
+    }
+    punchActiveSources.clear();
+  }
+
+  function playPunch() {
+    if (!enabled || paused) return;
+    const c = ensureContext();
+    if (!c || !punchGainNode) return;
+    const launch = (buf) => {
+      if (!buf || !enabled || paused || !ctx || !punchGainNode) return;
+      const now = ctx.currentTime;
+      const s = ctx.createBufferSource();
+      s.buffer = buf;
+      s.loop = false;
+      const rate = AUDIO.punchRateMin + Math.random() * (AUDIO.punchRateMax - AUDIO.punchRateMin);
+      punchLastRate = rate;
+      s.playbackRate.setValueAtTime(rate, now);
+      punchGainNode.gain.setValueAtTime(AUDIO.punchVolume, now);
+      s.connect(punchGainNode);
+      punchActiveSources.add(s);
+      s.onended = () => {
+        punchActiveSources.delete(s);
+      };
+      punchPlayCount++;
+      s.start(now);
+    };
+    if (punchBuffer) {
+      launch(punchBuffer);
+    } else {
+      loadPunchBuffer().then((buf) => launch(buf));
+    }
   }
 
   function loadLaughBuffer() {
@@ -358,10 +451,11 @@ export function createRunSound() {
           // Wait for next gesture
         }
       }
-      await Promise.all([loadBuffer(), loadLaughBuffer()]);
+      await Promise.all([loadBuffer(), loadLaughBuffer(), loadPunchBuffer()]);
     } else {
       fadeOutAndStop(AUDIO.fadeOutSec);
       stopLaugh(AUDIO.laughFadeOutSec);
+      stopPunchesNow();
     }
     return enabled;
   }
@@ -384,6 +478,7 @@ export function createRunSound() {
         laughGainNode.gain.setValueAtTime(0, now);
       }
       stopLaughNow();
+      stopPunchesNow();
       if (ctx.state === 'running') {
         ctx.suspend().catch(() => {});
       }
@@ -412,11 +507,13 @@ export function createRunSound() {
   function dispose() {
     stopSourceNow();
     stopLaughNow();
+    stopPunchesNow();
     if (ctx) {
       ctx.close().catch(() => {});
       ctx = null;
       gainNode = null;
       laughGainNode = null;
+      punchGainNode = null;
     }
   }
 
@@ -426,6 +523,7 @@ export function createRunSound() {
     update,
     playLaughOnce,
     stopLaugh,
+    playPunch,
     dispose,
     isEnabled: () => enabled,
     getState: () => ({
@@ -442,6 +540,13 @@ export function createRunSound() {
         playCount: laughPlayCount,
         url: laughUrl,
         ...laughStats
+      },
+      punch: {
+        activeCount: punchActiveSources.size,
+        playCount: punchPlayCount,
+        lastRate: Number(punchLastRate.toFixed(3)),
+        url: punchUrl,
+        ...punchStats
       },
       ...stats
     })

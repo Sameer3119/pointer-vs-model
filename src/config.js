@@ -215,7 +215,12 @@ export const AUDIO = {
   maxRate: 2.2,              // maximum footstep playbackRate
   laughVolume: 0.72,         // target volume for Laughing.fbx laugh sound (0..1)
   laughStartOffsetSec: 0.0,  // extra delay/offset after Laughing.fbx starts (seconds)
-  laughFadeOutSec: 0.2       // fade-out duration when laugh is interrupted or ends (seconds)
+  laughFadeOutSec: 0.2,      // fade-out duration when laugh is interrupted or ends (seconds)
+  punchVolume: 0.78,         // target volume for fight punch impacts (0..1)
+  punchRateMin: 0.95,        // minimum random playbackRate per punch
+  punchRateMax: 1.05,        // maximum random playbackRate per punch
+  fightHitTimes: [0.43, 0.70],             // Jab Cross.fbx peak punch extension times (s)
+  fight2HitTimes: [1.53, 2.15, 2.73, 4.27] // Fist Fight A.fbx peak punch extension times (s)
 };
 
 export const PARTICLES = {

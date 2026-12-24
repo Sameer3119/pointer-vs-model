@@ -7,7 +7,7 @@
 // - Procedural layer: head watches cursor, slight lean while running, subtle breathing when idle.
 
 import * as THREE from 'three';
-import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, DRUNK_TURN, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE, MOBILE } from './config.js';
+import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, DRUNK_TURN, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE, MOBILE, AUDIO } from './config.js';
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
@@ -687,6 +687,7 @@ async function init() {
   let idleMovedSinceCycle = false;
   let fightClipKey = 'fight';   // alternates between 'fight' (Jab Cross.fbx) and 'fight2' (Fist Fight A.fbx)
   let fightCycleCount = 0;      // counts completed fight clips in the current fight
+  const fightHitTriggered = new Set(); // indices already triggered in the current fight clip loop
   let currentAction = actions.idle;
   let busyUntil = 0;
   let actionLocked = false;
@@ -882,6 +883,7 @@ async function init() {
     if (nextIdx >= 0) fadingOut.splice(nextIdx, 1);
 
     // Keep currentKey === 'fight' so start/stop rules remain identical!
+    fightHitTriggered.clear();
     currentAction = next;
     console.log(`[FIGHT ALTERNATE] -> ${assets.loadedFiles?.[nextClipKey] || nextClipKey} (completed=${fightCycleCount})`);
   }
@@ -922,6 +924,7 @@ async function init() {
       // Every new fight starts with Jab Cross.fbx
       fightClipKey = 'fight';
       fightCycleCount = 0;
+      fightHitTriggered.clear();
     }
 
     next.enabled = true;
@@ -1844,6 +1847,18 @@ async function init() {
       const clipDur = assets.clips[fightClipKey]?.duration || 2.13;
       if (currentAction.time >= Math.max(0.1, clipDur - FIGHT.cycleCrossfade)) {
         advanceFightClip();
+      }
+    }
+
+    // Trigger punch sound once per hit timestamp inside Jab Cross.fbx & Fist Fight A.fbx
+    if (currentKey === 'fight' && !manualOpen && !document.hidden && !actionLocked && currentAction) {
+      const hitTimes = fightClipKey === 'fight2' ? AUDIO.fight2HitTimes : AUDIO.fightHitTimes;
+      const ct = currentAction.time;
+      for (let i = 0; i < hitTimes.length; i++) {
+        if (!fightHitTriggered.has(i) && ct >= hitTimes[i]) {
+          fightHitTriggered.add(i);
+          runSound.playPunch();
+        }
       }
     }
 
