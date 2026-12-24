@@ -11,6 +11,7 @@ import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
+import { createRunSound } from './runSound.js';
 
 const INTRO_DURATION = STAGE.introDurationSec;
 const DOUBLE_CLICK_WAIT_MS = 270;
@@ -27,7 +28,10 @@ const statusMessageEl = document.getElementById('status-message');
 const statusRetryBtn = document.getElementById('status-retry');
 const stageEl = document.getElementById('mobile-stage') || document.body;
 const touchBallEl = document.getElementById('touch-ball');
+const topLeftControlsEl = document.getElementById('top-left-controls');
 const manualBtnEl = document.getElementById('manual-btn');
+const soundBtnEl = document.getElementById('sound-btn');
+const soundBtnLabelEl = document.getElementById('sound-btn-label');
 const manualPanelEl = document.getElementById('manual-panel');
 const manualBackBtnEl = document.getElementById('manual-back-btn');
 const manualScrollEl = document.getElementById('manual-scroll');
@@ -187,6 +191,24 @@ async function init() {
     manualPanelEl.dataset.mode = device.isTouchDevice ? 'mobile' : 'desktop';
   }
 
+  const runSound = createRunSound();
+
+  function syncSoundButtonUI(on) {
+    if (!soundBtnEl) return;
+    soundBtnEl.classList.toggle('is-on', on);
+    soundBtnEl.setAttribute('aria-pressed', on ? 'true' : 'false');
+    soundBtnEl.setAttribute('aria-label', on ? 'Sound on' : 'Sound off');
+    if (soundBtnLabelEl) soundBtnLabelEl.textContent = on ? 'Sound On' : 'Sound Off';
+    const waves = soundBtnEl.querySelector('.snd-waves');
+    const mute = soundBtnEl.querySelector('.snd-mute');
+    if (waves) waves.style.display = on ? '' : 'none';
+    if (mute) mute.style.display = on ? 'none' : '';
+  }
+
+  function updateSoundPaused() {
+    runSound.setPaused(manualOpen || document.hidden);
+  }
+
   function openManual() {
     if (!manualPanelEl || manualOpen) return;
     manualOpen = true;
@@ -194,12 +216,14 @@ async function init() {
     ballTouchId = null;
     touchBallEl?.classList.remove('is-dragging');
     touchBallEl?.classList.add('is-manual-open');
+    topLeftControlsEl?.classList.add('is-hidden');
     manualBtnEl?.classList.add('is-hidden');
     debugLabel.style.display = 'none';
     manualPanelEl.dataset.mode = device.isTouchDevice ? 'mobile' : 'desktop';
     manualPanelEl.classList.add('is-open');
     manualPanelEl.setAttribute('aria-hidden', 'false');
     if (manualScrollEl) manualScrollEl.scrollTop = 0;
+    updateSoundPaused();
   }
 
   function closeManual() {
@@ -209,6 +233,7 @@ async function init() {
     manualTouchId = null;
     manualPanelEl.classList.remove('is-open');
     manualPanelEl.setAttribute('aria-hidden', 'true');
+    topLeftControlsEl?.classList.remove('is-hidden');
     manualBtnEl?.classList.remove('is-hidden');
     touchBallEl?.classList.remove('is-manual-open');
     debugLabel.style.display = debugVisible ? 'block' : 'none';
@@ -216,11 +241,30 @@ async function init() {
     const now = performance.now();
     lastTs = now;
     lastMovePerf = now;
+    updateSoundPaused();
   }
 
   function stopUiEvent(e) {
     e.stopPropagation();
   }
+
+  if (soundBtnEl) {
+    soundBtnEl.addEventListener('pointerdown', stopUiEvent);
+    soundBtnEl.addEventListener('pointerup', stopUiEvent);
+    soundBtnEl.addEventListener('touchstart', stopUiEvent, { passive: true });
+    soundBtnEl.addEventListener('touchend', stopUiEvent, { passive: true });
+    soundBtnEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextOn = !runSound.isEnabled();
+      syncSoundButtonUI(nextOn);
+      runSound.setEnabled(nextOn);
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    updateSoundPaused();
+  });
 
   if (manualBtnEl) {
     manualBtnEl.addEventListener('pointerdown', stopUiEvent);
@@ -1687,6 +1731,7 @@ async function init() {
     clearTimeout(resizeTimer);
     if (singleClickTimer) clearTimeout(singleClickTimer);
     mixer.stopAllAction();
+    runSound.dispose();
     particleHuman.dispose();
     renderer.dispose();
   });
@@ -2354,6 +2399,17 @@ async function init() {
     characterGroup.updateMatrixWorld(true);
     const floorY = characterGroup.position.y - charHeight * 0.5;
     particleHuman.update(elapsed, introProgress, crumble, floorY, true);
+    // Running sound plays ONLY when Running.fbx is the active animation clip
+    const playRunAudio =
+      !manualOpen &&
+      !document.hidden &&
+      isReady &&
+      introProgress >= 0.88 &&
+      currentKey === 'run' &&
+      !actionLocked &&
+      !isCrumbled &&
+      smoothedSpeed > minMoveSpeed;
+    runSound.update(playRunAudio, runTimeScale);
     updateDebugLabel();
     renderer.render(scene, camera);
 
@@ -2476,6 +2532,7 @@ async function init() {
         ballPx: [Math.round(ballX), Math.round(ballY)],
         ballDragging,
         manualOpen,
+        runSound: runSound.getState(),
         groupPos: characterGroup.position.toArray().map((n) => Number(n.toFixed(2))),
         goalPos: goalPos.toArray().map((n) => Number(n.toFixed(2))),
         headPx: [Math.round(hp.x), Math.round(hp.y)],

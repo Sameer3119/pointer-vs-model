@@ -205,6 +205,16 @@ export const MOBILE = {
   ballHitPx: 56              // draggable touch area diameter (px)
 };
 
+export const AUDIO = {
+  runVolume: 0.65,           // target volume for Running.fbx footsteps (0..1)
+  baseRate: 1.0,             // playbackRate multiplier at run timeScale = 1.0
+  fadeInSec: 0.15,           // fade-in duration when entering Running.fbx (seconds)
+  fadeOutSec: 0.2,           // fade-out duration when leaving Running.fbx (seconds)
+  silenceThreshold: 0.008,   // PCM amplitude threshold for trimming start/end silence
+  minRate: 0.55,             // minimum footstep playbackRate
+  maxRate: 2.2               // maximum footstep playbackRate
+};
+
 export const PARTICLES = {
   desktopBudget: 24000,      // surface particle count on desktop (tuned for steady 60fps)
   mobileBudget: 10000,       // lowered surface particle count on mobile for smooth FPS
