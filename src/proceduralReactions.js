@@ -169,6 +169,8 @@ export function createProceduralReactions(bones) {
       !isCrumbled &&
       currentKey !== 'turn180' &&
       currentKey !== 'changeDir' &&
+      currentKey !== 'drunkTurnLeft' &&
+      currentKey !== 'drunkTurnRight' &&
       currentKey !== 'laugh' &&
       currentKey !== 'fight' &&
       currentKey !== 'hit';
@@ -227,7 +229,13 @@ export function createProceduralReactions(bones) {
     }
 
     // 3. Chest & head turn to watch the cursor with natural angle and rotation-speed limits
-    const disableLookState = currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight' || currentKey === 'hit';
+    const disableLookState =
+      currentKey === 'changeDir' ||
+      currentKey === 'drunkTurnLeft' ||
+      currentKey === 'drunkTurnRight' ||
+      currentKey === 'laugh' ||
+      currentKey === 'fight' ||
+      currentKey === 'hit';
     const targetLookW = (currentKey === 'idle' || currentKey === 'run' || currentKey === 'tired' || currentKey === 'drunk') && reactionsAllowed && hasMoved ? 1.0 : 0.0;
     if (disableLookState) {
       clearLookAngles();

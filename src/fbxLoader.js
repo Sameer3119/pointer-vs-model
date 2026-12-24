@@ -121,6 +121,73 @@ function measureAndLockHip(clip, baseScale, useArcLength = false) {
   };
 }
 
+// Extract normalized hip yaw turn curve [0..1] BEFORE stripping yaw so parent group rotates smoothly with zero double rotation.
+function extractYawCurve(clip) {
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler(0, 0, 0, 'YXZ');
+  for (const track of clip.tracks) {
+    if (/hips\.quaternion$/i.test(track.name)) {
+      const vals = track.values;
+      const times = track.times;
+      const n = times.length;
+      if (n < 2) return [{ t: 0, frac: 0 }, { t: clip.duration || 1, frac: 1 }];
+      const yaws = [];
+      let prev = 0;
+      let accum = 0;
+      for (let i = 0; i < n; i++) {
+        q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]);
+        const y = e.setFromQuaternion(q, 'YXZ').y;
+        if (i === 0) {
+          prev = y;
+          yaws.push(0);
+        } else {
+          let d = (y - prev) % (Math.PI * 2);
+          if (d > Math.PI) d -= Math.PI * 2;
+          if (d < -Math.PI) d += Math.PI * 2;
+          accum += d;
+          prev = y;
+          yaws.push(accum);
+        }
+      }
+      const total = Math.abs(accum) > 1e-3 ? accum : 1;
+      return Array.from(times, (t, i) => ({
+        t,
+        frac: THREE.MathUtils.clamp(yaws[i] / total, 0, 1)
+      }));
+    }
+  }
+  return [{ t: 0, frac: 0 }, { t: clip.duration || 1, frac: 1 }];
+}
+
+// Mirror a Mixamo animation across the YZ plane by swapping Left/Right bone names
+// and reflecting quaternions (x, -y, -z, w) and position X (-x).
+function mirrorClipLR(clip) {
+  const mirrored = clip.clone();
+  for (const track of mirrored.tracks) {
+    const dot = track.name.indexOf('.');
+    if (dot >= 0) {
+      const node = track.name.slice(0, dot);
+      const prop = track.name.slice(dot);
+      let swapped = node;
+      if (/left/i.test(node)) swapped = node.replace(/left/i, (m) => (m[0] === 'L' ? 'Right' : 'right'));
+      else if (/right/i.test(node)) swapped = node.replace(/right/i, (m) => (m[0] === 'R' ? 'Left' : 'left'));
+      track.name = swapped + prop;
+    }
+    const vals = track.values;
+    if (track.name.endsWith('.quaternion')) {
+      for (let i = 0; i < vals.length; i += 4) {
+        vals[i + 1] = -vals[i + 1];
+        vals[i + 2] = -vals[i + 2];
+      }
+    } else if (track.name.endsWith('.position')) {
+      for (let i = 0; i < vals.length; i += 3) {
+        vals[i] = -vals[i];
+      }
+    }
+  }
+  return mirrored;
+}
+
 // Strip hip yaw (Y rotation in YXZ order) so turning clips keep pitch/roll body sway while code controls facing.
 function stripHipYaw(clip) {
   const q = new THREE.Quaternion();
@@ -311,6 +378,7 @@ export async function loadMixamoAssets(onProgress) {
   let naturalRunSpeedNormalized = 2.15;
   let naturalTiredSpeedNormalized = 0;
   let naturalDrunkSpeedNormalized = 1.27;
+  let drunkTurnYawCurve = [{ t: 0, frac: 0 }, { t: 1.5, frac: 1 }];
   let runStrideLengthNormalized = 0;
   let fightReachNorm = { forwardZ: 0.40, heightY: 0.21, peakTime: 0.43 };
 
@@ -380,7 +448,19 @@ export async function loadMixamoAssets(onProgress) {
       const locked = measureAndLockHip(best, baseScale, key === 'drunk');
       const norm = remapTrackNames(locked.clip, boneNameSet);
       const processed = norm.clip;
-      if (key === 'drunk') stripHipYaw(processed);
+      if (key === 'drunk') {
+        // Reuse the identical Drunk Running Left Turn clip for straight drunk run + left/right drunk turns
+        drunkTurnYawCurve = extractYawCurve(processed);
+        const turnLeft = stripHipYaw(processed.clone());
+        turnLeft.name = 'drunkTurnLeft';
+        clips.drunkTurnLeft = turnLeft;
+        loadedFiles.drunkTurnLeft = loadedName;
+        const turnRight = stripHipYaw(mirrorClipLR(processed));
+        turnRight.name = 'drunkTurnRight';
+        clips.drunkTurnRight = turnRight;
+        loadedFiles.drunkTurnRight = loadedName;
+        stripHipYaw(processed);
+      }
       if (key === 'fight2') removeHipYawDrift(processed);
       processed.name = key;
       clips[key] = processed;
@@ -435,6 +515,7 @@ export async function loadMixamoAssets(onProgress) {
     naturalRunSpeedNormalized,
     naturalTiredSpeedNormalized,
     naturalDrunkSpeedNormalized,
+    drunkTurnYawCurve,
     runStrideLengthNormalized,
     fightReachNorm,
     missingFiles,

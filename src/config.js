@@ -106,6 +106,12 @@ export const DRUNK = {
   maxTimeScale: 2.2
 };
 
+export const DRUNK_TURN = {
+  angleDeg: 60,         // target direction change threshold while drunk (deg)
+  cooldownSec: 0.6,     // cooldown between drunk turns (seconds)
+  crossfade: 0.25       // crossfade duration into/out of drunk turn (seconds)
+};
+
 export const FIGHT = {
   enterPx: 60,            // cursor must be within ~60px of his body to start fighting
   exitPx: 90,             // stop fighting beyond ~90px from his body (prevents flicker)

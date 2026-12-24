@@ -7,7 +7,7 @@
 // - Procedural layer: head watches cursor, slight lean while running, subtle breathing when idle.
 
 import * as THREE from 'three';
-import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
+import { FEATURES, STAGE, PERFORMANCE, TRANSITIONS, EDGE_MARGIN, FOLLOW, CHANGE_DIRECTION, TIRED, DRUNK, DRUNK_TURN, FIGHT, FACE_HIT, IDLE_CYCLE, IDLE_LAUGH, FLINCH, CRUMBLE } from './config.js';
 import { loadMixamoAssets } from './fbxLoader.js';
 import { createParticleHuman } from './particleHuman.js';
 import { createProceduralReactions } from './proceduralReactions.js';
@@ -401,7 +401,7 @@ async function init() {
   // Build AnimationMixer & actions
   const mixer = new THREE.AnimationMixer(assets.root);
   const actions = {};
-  const oneShotKeys = new Set(['turn180', 'changeDir', 'hit', 'laugh', 'dodge', 'catch', 'kick', 'standUp']);
+  const oneShotKeys = new Set(['turn180', 'changeDir', 'drunkTurnLeft', 'drunkTurnRight', 'hit', 'laugh', 'dodge', 'catch', 'kick', 'standUp']);
 
   for (const [key, clip] of Object.entries(assets.clips)) {
     const act = mixer.clipAction(clip);
@@ -434,6 +434,7 @@ async function init() {
     if (fromKey === 'run' && toKey === 'turn180') return TRANSITIONS.runToTurn;
     if (fromKey === 'turn180' && toKey === 'run') return TRANSITIONS.turnToRun;
     if (toKey === 'tired' || fromKey === 'tired') return TIRED.crossfade;
+    if (toKey === 'drunkTurnLeft' || fromKey === 'drunkTurnLeft' || toKey === 'drunkTurnRight' || fromKey === 'drunkTurnRight') return DRUNK_TURN.crossfade;
     if (toKey === 'drunk' || fromKey === 'drunk') return DRUNK.crossfade;
     if (toKey === 'fight' || fromKey === 'fight') return FIGHT.crossfade;
     if (toKey === 'hit' || fromKey === 'hit') return FACE_HIT.crossfade;
@@ -445,6 +446,7 @@ async function init() {
   function getExitFadeDuration(key) {
     if (key === 'turn180') return TRANSITIONS.turnToRun;
     if (key === 'changeDir') return CHANGE_DIRECTION.crossfade;
+    if (key === 'drunkTurnLeft' || key === 'drunkTurnRight') return DRUNK_TURN.crossfade;
     if (key === 'hit') return FACE_HIT.crossfade;
     if (key === 'laugh') return IDLE_LAUGH.crossfade;
     return TRANSITIONS.default;
@@ -515,6 +517,22 @@ async function init() {
           fadeDur: CHANGE_DIRECTION.crossfade
         });
       }
+    } else if (finishedKey === 'drunkTurnLeft' || finishedKey === 'drunkTurnRight') {
+      drunkTurnCooldownUntil = elapsed + DRUNK_TURN.cooldownSec;
+      targetYaw = drunkTurnStartYaw + drunkTurnDeltaYaw;
+      characterGroup.rotation.y = targetYaw;
+      smoothYaw = targetYaw;
+      assets.root.rotation.y = 0;
+      smoothedSpeed = Math.hypot(vel.x, vel.y);
+      drunkTimeScale = THREE.MathUtils.clamp(
+        smoothedSpeed / Math.max(naturalDrunkSpeed, 0.01),
+        DRUNK.minTimeScale,
+        DRUNK.maxTimeScale
+      );
+      setState('drunk', {
+        timeScale: drunkTimeScale,
+        fadeDur: DRUNK_TURN.crossfade
+      });
     } else if (finishedKey === 'hit') {
       hitPreviewActive = false;
       idleLaughTimer = 0;
@@ -701,7 +719,50 @@ async function init() {
   let runTimeScale = 1.0;
   let tiredTimeScale = 1.0;
   let drunkTimeScale = 1.0;
+  let drunkTurnCooldownUntil = 0;
+  let drunkTurnStartYaw = 0;
+  let drunkTurnDeltaYaw = 0;
+  const drunkTurnTargetDir = new THREE.Vector2(1, 0);
+  const drunkTurnStartVel = new THREE.Vector3();
+  const drunkTurnYawCurve = assets.drunkTurnYawCurve || [{ t: 0, frac: 0 }, { t: 1.5, frac: 1 }];
   let tiredFarElapsed = 0;
+
+  function sampleDrunkTurnFrac(t) {
+    const curve = drunkTurnYawCurve;
+    if (!curve.length) return 0;
+    if (t <= curve[0].t) return curve[0].frac;
+    for (let i = 1; i < curve.length; i++) {
+      if (t <= curve[i].t) {
+        const span = Math.max(1e-5, curve[i].t - curve[i - 1].t);
+        const a = (t - curve[i - 1].t) / span;
+        return curve[i - 1].frac + (curve[i].frac - curve[i - 1].frac) * a;
+      }
+    }
+    return curve[curve.length - 1].frac;
+  }
+
+  function startDrunkTurn(dirX, dirY, deltaYaw, keepRebound = false) {
+    const turnKey = deltaYaw >= 0 ? 'drunkTurnLeft' : 'drunkTurnRight';
+    if (!actions[turnKey]) return false;
+    turnBlendActive = false;
+    if (!keepRebound) reboundGoal = null;
+    pendingArrivalAction = null;
+    drunkTurnStartYaw = smoothYaw;
+    drunkTurnDeltaYaw = deltaYaw;
+    const len = Math.hypot(dirX, dirY) || 1;
+    drunkTurnTargetDir.set(dirX / len, dirY / len);
+    drunkTurnStartVel.copy(vel);
+    drunkTurnCooldownUntil = elapsed + DRUNK_TURN.cooldownSec;
+    characterGroup.rotation.y = smoothYaw;
+    assets.root.rotation.y = 0;
+    console.log(`[TRIGGER ${turnKey.toUpperCase()}] deltaYaw=${THREE.MathUtils.radToDeg(deltaYaw).toFixed(1)}° runTime=${runTime.toFixed(2)}s`);
+    return setState(turnKey, {
+      force: true,
+      startTime: 0,
+      timeScale: Math.max(DRUNK.minTimeScale, drunkTimeScale),
+      fadeDur: DRUNK_TURN.crossfade
+    });
+  }
   let runTime = 0;
   let idleTime = 0;
   let idleLaughTimer = 0;
@@ -1558,7 +1619,7 @@ async function init() {
       } else if (nearForFight) {
         idleLaughTimer = 0;
       }
-    } else if (currentKey === 'turn180' || currentKey === 'changeDir' || currentKey === 'laugh' || currentKey === 'fight' || currentKey === 'hit') {
+    } else if (currentKey === 'turn180' || currentKey === 'changeDir' || currentKey === 'drunkTurnLeft' || currentKey === 'drunkTurnRight' || currentKey === 'laugh' || currentKey === 'fight' || currentKey === 'hit') {
       idleTime = 0;
       idleLaughTimer = 0;
     } else if ((currentKey === 'run' || currentKey === 'tired') && !actionLocked && !tiredPreviewActive && !drunkPreviewActive) {
@@ -1664,12 +1725,26 @@ async function init() {
         }
         const rLen = Math.hypot(rx, ry) || 1;
         turnReturnDir.set(rx / rLen, ry / rLen);
-        turnHoldWorldYaw = smoothYaw;
         turnArmed = false;
         edgeCursorPx.x = cursorPx.x;
         edgeCursorPx.y = cursorPx.y;
-        console.log(`[TRIGGER TURN180] pos=[${characterGroup.position.x.toFixed(2)}, ${characterGroup.position.y.toFixed(2)}] return=[${turnReturnDir.x.toFixed(2)}, ${turnReturnDir.y.toFixed(2)}]`);
-        setState('turn180', { startTime: 0 });
+        if (currentKey === 'drunk') {
+          if (elapsed >= drunkTurnCooldownUntil && actions.drunkTurnLeft) {
+            const retDist = charHeight * EDGE_MARGIN.returnDist;
+            const c = clampToBounds(
+              characterGroup.position.x + turnReturnDir.x * retDist,
+              characterGroup.position.y + turnReturnDir.y * retDist
+            );
+            reboundGoal = new THREE.Vector3(c.x, c.y, 0);
+            goalPos.copy(reboundGoal);
+            const inwardYaw = Math.atan2(turnReturnDir.x, Math.max(0.28, Math.abs(turnReturnDir.y) * 0.45));
+            startDrunkTurn(turnReturnDir.x, turnReturnDir.y, shortestAngleDelta(smoothYaw, inwardYaw), true);
+          }
+        } else {
+          turnHoldWorldYaw = smoothYaw;
+          console.log(`[TRIGGER TURN180] pos=[${characterGroup.position.x.toFixed(2)}, ${characterGroup.position.y.toFixed(2)}] return=[${turnReturnDir.x.toFixed(2)}, ${turnReturnDir.y.toFixed(2)}]`);
+          setState('turn180', { startTime: 0 });
+        }
       } else if (wantsRun) {
         const cursorAtEdge = isAtEdgeMargin(goalPos.x, goalPos.y, edgeBand);
         const cursorDist = dist;
@@ -1703,9 +1778,22 @@ async function init() {
           const cursorMovedRecently = (performance.now() - lastMovePerf) / 1000 <= CHANGE_DIRECTION.windowSec;
           const minTriggerSpeed = maxRunSpeed * CHANGE_DIRECTION.minSpeedMult;
           const minTriggerDist = pxToWorld * CHANGE_DIRECTION.minDistPx;
+          const drunkTargetYaw = Math.atan2(dirX, Math.max(0.28, Math.abs(dirY) * 0.45));
+          const drunkDeltaYaw = shortestAngleDelta(smoothYaw, drunkTargetYaw);
           if (
+            currentKey === 'drunk' &&
+            actions.drunkTurnLeft &&
+            !reboundGoal &&
+            elapsed >= drunkTurnCooldownUntil &&
+            dist >= minTriggerDist &&
+            Math.abs(drunkDeltaYaw) > THREE.MathUtils.degToRad(DRUNK_TURN.angleDeg)
+          ) {
+            tiredFarElapsed = 0;
+            startDrunkTurn(dirX, dirY, drunkDeltaYaw, false);
+          } else if (
             FEATURES.enableChangeDirection &&
             actions.changeDir &&
+            currentKey !== 'drunk' &&
             isLocomoting &&
             !reboundGoal &&
             elapsed >= changeDirCooldownUntil &&
@@ -1860,6 +1948,30 @@ async function init() {
         }
       }
       } // end if (currentKey !== 'fight')
+    } else if ((currentKey === 'drunkTurnLeft' || currentKey === 'drunkTurnRight') && actionLocked && currentAction) {
+      // Gradually apply the clip's turn curve to the parent group (zero snap / zero double rotation)
+      const u = sampleDrunkTurnFrac(currentAction.time);
+      const newYaw = drunkTurnStartYaw + drunkTurnDeltaYaw * u;
+      characterGroup.rotation.y = newYaw;
+      smoothYaw = newYaw;
+      assets.root.rotation.y = 0;
+      const drunkMaxSpd = maxRunSpeed * DRUNK.speedMult;
+      const targetVx = drunkTurnTargetDir.x * drunkMaxSpd;
+      const targetVy = drunkTurnTargetDir.y * drunkMaxSpd;
+      vel.x = drunkTurnStartVel.x * (1 - u) + targetVx * u;
+      vel.y = drunkTurnStartVel.y * (1 - u) + targetVy * u;
+      smoothedSpeed += (Math.hypot(vel.x, vel.y) - smoothedSpeed) * (1 - Math.exp(-dt * 8.0));
+      drunkTimeScale = THREE.MathUtils.clamp(
+        smoothedSpeed / Math.max(naturalDrunkSpeed, 0.01),
+        DRUNK.minTimeScale,
+        DRUNK.maxTimeScale
+      );
+      currentAction.setEffectiveTimeScale(drunkTimeScale);
+      characterGroup.position.x += vel.x * dt;
+      characterGroup.position.y += vel.y * dt;
+      const clampedPos = clampToBounds(characterGroup.position.x, characterGroup.position.y);
+      characterGroup.position.x = clampedPos.x;
+      characterGroup.position.y = clampedPos.y;
     } else if (currentKey === 'changeDir' && actionLocked && currentAction) {
       // Decelerate to zero within 0.2s, never drift away after, accelerate toward cursor only once turning starts
       changeDirElapsed += dt;
@@ -1931,7 +2043,7 @@ async function init() {
       if (rawB >= 1.0) {
         turnBlendActive = false;
       }
-    } else if (currentKey !== 'turn180' && currentKey !== 'changeDir') {
+    } else if (currentKey !== 'turn180' && currentKey !== 'changeDir' && currentKey !== 'drunkTurnLeft' && currentKey !== 'drunkTurnRight') {
       smoothYaw += shortestAngleDelta(smoothYaw, targetYaw) * (1 - Math.exp(-dt * FOLLOW.turnSpeed));
       assets.root.rotation.y = shortestAngleDelta(characterGroup.rotation.y, smoothYaw);
     }
