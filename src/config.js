@@ -63,7 +63,7 @@ export const FOLLOW = {
   accelFar: 13.5,          // acceleration rate while travelling (~98% full speed in 0.3s)
   speedSlope: 4.5,         // arrival speed slope (world units/s per world unit)
   maxSpeedMult: 3.64,      // ~40% faster run speed multiplier of charHeight (2.6 * 1.4)
-  turnSpeed: 12.0,         // smooth yaw turning responsiveness
+  turnSpeed: 22.0,         // crisp yaw turning so he heads straight toward the target without wide curves
   chestOffsetFallback: 0.24 // fallback normalized Spine2 height offset if bone missing
 };
 

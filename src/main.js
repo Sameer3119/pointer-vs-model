@@ -694,13 +694,10 @@ async function init() {
       turnBlendGroupDelta = (turnBlendStartClipHipYaw < 0 ? -1 : 1) * Math.PI;
       targetYaw = turnHoldWorldYaw + turnBlendGroupDelta;
 
-      const retDist = charHeight * EDGE_MARGIN.returnDist;
-      const c = clampToBounds(
-        characterGroup.position.x + turnReturnDir.x * retDist,
-        characterGroup.position.y + turnReturnDir.y * retDist
-      );
-      reboundGoal = new THREE.Vector3(c.x, c.y, 0);
-      goalPos.copy(reboundGoal);
+      // Head straight to the latest cursor/ball position immediately (no forced run-away rebound)
+      reboundGoal = null;
+      edgeWaitForMove = false;
+      if (ptr.hasMoved) updateChestGoalFromCursor();
       if (FEATURES.enableDrunkRun && actions.drunk && runTime >= DRUNK.delaySec) {
         setState('drunk', { timeScale: Math.max(DRUNK.minTimeScale, drunkTimeScale), fadeDur: DRUNK.crossfade });
       } else {
@@ -719,6 +716,7 @@ async function init() {
         : 0;
       turnBlendGroupDelta = turnBlendStartClipHipYaw;
       targetYaw = changeDirTargetYaw;
+      if (ptr.hasMoved) updateChestGoalFromCursor();
       smoothedSpeed = Math.hypot(vel.x, vel.y);
       reactions.resetLookFade(CHANGE_DIRECTION.lookFadeInSec);
       if (FEATURES.enableDrunkRun && actions.drunk && runTime >= DRUNK.delaySec) {
@@ -746,6 +744,9 @@ async function init() {
       characterGroup.rotation.y = targetYaw;
       smoothYaw = targetYaw;
       assets.root.rotation.y = 0;
+      reboundGoal = null;
+      edgeWaitForMove = false;
+      if (ptr.hasMoved) updateChestGoalFromCursor();
       smoothedSpeed = Math.hypot(vel.x, vel.y);
       drunkTimeScale = THREE.MathUtils.clamp(
         smoothedSpeed / Math.max(naturalDrunkSpeed, 0.01),
@@ -1805,26 +1806,11 @@ async function init() {
       turnArmed = true;
     }
 
-    // Follow rebound run briefly after 180 turn, then resume following cursor (idle if cursor stayed parked at edge)
-    if (reboundGoal) {
-      const rd = Math.hypot(
-        reboundGoal.x - characterGroup.position.x,
-        reboundGoal.y - characterGroup.position.y
-      );
-      if (rd <= runStopDist) {
-        reboundGoal = null;
-        if (Math.hypot(cursorPx.x - edgeCursorPx.x, cursorPx.y - edgeCursorPx.y) <= 30) {
-          edgeWaitForMove = true;
-          goalPos.copy(characterGroup.position);
-          vel.multiplyScalar(0.2);
-          targetYaw = 0;
-          setState('idle');
-        } else {
-          updateChestGoalFromCursor();
-        }
-      } else {
-        goalPos.copy(reboundGoal);
-      }
+    // Always keep the single target synced to the latest cursor/ball position (no forced rebound path)
+    if (reboundGoal) reboundGoal = null;
+    if (edgeWaitForMove) edgeWaitForMove = false;
+    if (ptr.hasMoved && !pendingArrivalAction && !aimMode) {
+      updateChestGoalFromCursor();
     }
 
     // 10s no movement -> crumble to floor beneath current character position (gated by FEATURES.enableIdleCrumble)
@@ -2029,15 +2015,8 @@ async function init() {
         edgeCursorPx.y = cursorPx.y;
         if (currentKey === 'drunk') {
           if (elapsed >= drunkTurnCooldownUntil && actions.drunkTurnLeft) {
-            const retDist = charHeight * EDGE_MARGIN.returnDist;
-            const c = clampToBounds(
-              characterGroup.position.x + turnReturnDir.x * retDist,
-              characterGroup.position.y + turnReturnDir.y * retDist
-            );
-            reboundGoal = new THREE.Vector3(c.x, c.y, 0);
-            goalPos.copy(reboundGoal);
             const inwardYaw = Math.atan2(turnReturnDir.x, Math.max(0.28, Math.abs(turnReturnDir.y) * 0.45));
-            startDrunkTurn(turnReturnDir.x, turnReturnDir.y, shortestAngleDelta(smoothYaw, inwardYaw), true);
+            startDrunkTurn(turnReturnDir.x, turnReturnDir.y, shortestAngleDelta(smoothYaw, inwardYaw), false);
           }
         } else {
           turnHoldWorldYaw = smoothYaw;
@@ -2166,12 +2145,11 @@ async function init() {
               const accel = currentKey === 'tired'
                 ? TIRED.speedEaseRate
                 : (dist < slowDownDist ? FOLLOW.accelNear : FOLLOW.accelFar);
-              const vd = 1 - Math.exp(-dt * accel);
-              vel.x += (steerX * desiredSpeed - vel.x) * vd;
-              vel.y += (steerY * desiredSpeed - vel.y) * vd;
+              // Smooth ONLY scalar speed; always steer straight along the live target direction (no curving / trail following)
+              const sd = 1 - Math.exp(-dt * accel);
+              smoothedSpeed += (desiredSpeed - smoothedSpeed) * sd;
+              vel.set(steerX * smoothedSpeed, steerY * smoothedSpeed, 0);
 
-              const speed = Math.hypot(vel.x, vel.y);
-              smoothedSpeed += (speed - smoothedSpeed) * (1 - Math.exp(-dt * accel));
               // Below small speed while near stop threshold -> halt cleanly & crossfade to idle
               if (smoothedSpeed < minMoveSpeed && dist < runStartDist) {
                 tiredFarElapsed = 0;
@@ -2183,7 +2161,8 @@ async function init() {
                 if (Math.hypot(stepX, stepY) >= dist) {
                   characterGroup.position.x = goalPos.x;
                   characterGroup.position.y = goalPos.y;
-                  vel.multiplyScalar(Math.exp(-dt * FOLLOW.accelNear));
+                  vel.set(0, 0, 0);
+                  smoothedSpeed *= Math.exp(-dt * FOLLOW.accelNear);
                 } else {
                   characterGroup.position.x += stepX;
                   characterGroup.position.y += stepY;
@@ -2248,6 +2227,16 @@ async function init() {
       }
       } // end if (currentKey !== 'fight')
     } else if ((currentKey === 'drunkTurnLeft' || currentKey === 'drunkTurnRight') && actionLocked && currentAction) {
+      // Keep target synced to the latest cursor/ball position during the turn
+      if (ptr.hasMoved) {
+        updateChestGoalFromCursor();
+        const gx = goalPos.x - characterGroup.position.x;
+        const gy = goalPos.y - characterGroup.position.y;
+        const gDist = Math.hypot(gx, gy);
+        if (gDist > runStartDist) {
+          drunkTurnTargetDir.set(gx / gDist, gy / gDist);
+        }
+      }
       // Gradually apply the clip's turn curve to the parent group (zero snap / zero double rotation)
       const u = sampleDrunkTurnFrac(currentAction.time);
       const newYaw = drunkTurnStartYaw + drunkTurnDeltaYaw * u;
@@ -2255,11 +2244,8 @@ async function init() {
       smoothYaw = newYaw;
       assets.root.rotation.y = 0;
       const drunkMaxSpd = maxRunSpeed * DRUNK.speedMult;
-      const targetVx = drunkTurnTargetDir.x * drunkMaxSpd;
-      const targetVy = drunkTurnTargetDir.y * drunkMaxSpd;
-      vel.x = drunkTurnStartVel.x * (1 - u) + targetVx * u;
-      vel.y = drunkTurnStartVel.y * (1 - u) + targetVy * u;
-      smoothedSpeed += (Math.hypot(vel.x, vel.y) - smoothedSpeed) * (1 - Math.exp(-dt * 8.0));
+      smoothedSpeed += (drunkMaxSpd - smoothedSpeed) * (1 - Math.exp(-dt * 8.0));
+      vel.set(drunkTurnTargetDir.x * smoothedSpeed, drunkTurnTargetDir.y * smoothedSpeed, 0);
       drunkTimeScale = THREE.MathUtils.clamp(
         smoothedSpeed / Math.max(naturalDrunkSpeed, 0.01),
         DRUNK.minTimeScale,
