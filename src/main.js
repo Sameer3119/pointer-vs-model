@@ -289,7 +289,9 @@ async function init() {
     if (!debugVisible) return;
     const clipFile = currentKey === 'idle'
       ? (assets.loadedFiles?.[idleClipKey] || 'Idle.fbx')
-      : (assets.loadedFiles?.[currentKey] || '(none)');
+      : (currentKey === 'fight'
+        ? (assets.loadedFiles?.[fightClipKey] || 'Jab Cross.fbx')
+        : (assets.loadedFiles?.[currentKey] || '(none)'));
     const actTime = currentAction ? currentAction.time.toFixed(2) : '0.00';
     const tsVal = currentKey === 'run'
       ? runTimeScale.toFixed(2)
@@ -393,7 +395,7 @@ async function init() {
 
   for (const [key, clip] of Object.entries(assets.clips)) {
     const act = mixer.clipAction(clip);
-    if (oneShotKeys.has(key) || key === 'idle' || key === 'idle2') {
+    if (oneShotKeys.has(key) || key === 'idle' || key === 'idle2' || key === 'fight' || key === 'fight2') {
       act.setLoop(THREE.LoopOnce, 1);
       act.clampWhenFinished = true;
     } else {
@@ -406,6 +408,8 @@ async function init() {
   let idleClipKey = 'idle';     // alternates between 'idle' (Idle.fbx) and 'idle2' (Idle 2.fbx)
   let idleCycleCount = 0;       // counts completed idle clips since entering idle (laugh waits for >= 2)
   let idleMovedSinceCycle = false;
+  let fightClipKey = 'fight';   // alternates between 'fight' (Jab Cross.fbx) and 'fight2' (Fist Fight A.fbx)
+  let fightCycleCount = 0;      // counts completed fight clips in the current fight
   let currentAction = actions.idle;
   let busyUntil = 0;
   let actionLocked = false;
@@ -545,12 +549,44 @@ async function init() {
     console.log(`[IDLE ALTERNATE] -> ${assets.loadedFiles?.[nextClipKey] || nextClipKey} (completed=${idleCycleCount})`);
   }
 
+  function advanceFightClip() {
+    if (!actions.fight2 || currentKey !== 'fight') return;
+    const prev = currentAction;
+    const nextClipKey = fightClipKey === 'fight' ? 'fight2' : 'fight';
+    const next = actions[nextClipKey];
+    if (!next || next === prev) return;
+    const fadeDur = FIGHT.cycleCrossfade;
+    fightCycleCount++;
+    fightClipKey = nextClipKey;
+
+    next.enabled = true;
+    next.reset();
+    next.setEffectiveWeight(1);
+    next.setEffectiveTimeScale(1);
+    next.play();
+
+    if (prev && prev !== next) {
+      prev.crossFadeTo(next, fadeDur, false);
+      const existing = fadingOut.find((f) => f.action === prev);
+      if (existing) existing.stopAt = elapsed + fadeDur + 0.04;
+      else fadingOut.push({ action: prev, stopAt: elapsed + fadeDur + 0.04 });
+    }
+    const nextIdx = fadingOut.findIndex((f) => f.action === next);
+    if (nextIdx >= 0) fadingOut.splice(nextIdx, 1);
+
+    // Keep currentKey === 'fight' so start/stop rules remain identical!
+    currentAction = next;
+    console.log(`[FIGHT ALTERNATE] -> ${assets.loadedFiles?.[nextClipKey] || nextClipKey} (completed=${fightCycleCount})`);
+  }
+
   // Fallback listener if a one-time clip ends before early fade-out threshold triggers
   mixer.addEventListener('finished', (ev) => {
     if (ev.action === currentAction && oneShotKeys.has(currentKey) && actionLocked) {
       finishCurrentAction(currentKey);
     } else if (ev.action === currentAction && currentKey === 'idle' && !actionLocked && actions.idle2) {
       advanceIdleClip();
+    } else if (ev.action === currentAction && currentKey === 'fight' && !actionLocked && actions.fight2) {
+      advanceFightClip();
     }
   });
 
@@ -575,6 +611,10 @@ async function init() {
       idleClipKey = 'idle';
       idleCycleCount = 0;
       idleMovedSinceCycle = false;
+    } else if (nextKey === 'fight') {
+      // Every new fight starts with Jab Cross.fbx
+      fightClipKey = 'fight';
+      fightCycleCount = 0;
     }
 
     next.enabled = true;
@@ -1255,6 +1295,12 @@ async function init() {
       if (currentAction.time >= Math.max(0.1, clipDur - IDLE_CYCLE.crossfade)) {
         advanceIdleClip();
       }
+    } else if (currentKey === 'fight' && !actionLocked && currentAction && actions.fight2) {
+      // Crossfade to the alternate fight clip just before this clip ends (without leaving 'fight' state)
+      const clipDur = assets.clips[fightClipKey]?.duration || 2.13;
+      if (currentAction.time >= Math.max(0.1, clipDur - FIGHT.cycleCrossfade)) {
+        advanceFightClip();
+      }
     }
 
     // Re-arm edge turn only once the character leaves the edge margin band
@@ -1837,9 +1883,13 @@ async function init() {
         elapsed: Number(elapsed.toFixed(2)),
         introProgress: Number(introProgress.toFixed(3)),
         currentAction: currentKey,
-        clipFile: currentKey === 'idle' ? (assets.loadedFiles?.[idleClipKey] || null) : (assets.loadedFiles?.[currentKey] || null),
+        clipFile: currentKey === 'idle'
+          ? (assets.loadedFiles?.[idleClipKey] || null)
+          : (currentKey === 'fight' ? (assets.loadedFiles?.[fightClipKey] || null) : (assets.loadedFiles?.[currentKey] || null)),
         idleClipKey,
         idleCycleCount,
+        fightClipKey,
+        fightCycleCount,
         clipTime: currentAction ? Number(currentAction.time.toFixed(2)) : 0,
         actionLocked,
         aimMode,

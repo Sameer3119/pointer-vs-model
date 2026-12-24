@@ -110,7 +110,8 @@ export const FIGHT = {
   exitPx: 90,             // stop fighting beyond ~90px from his body (prevents flicker)
   settleDelaySec: 0.5,    // cursor must stay still for 0.5s after moving near him while idle
   stillMovePx: 8,         // movement above this counts as moving (stops fight / resets settle timer)
-  crossfade: 0.2,         // crossfade into/out of Jab Cross.fbx (seconds)
+  crossfade: 0.2,         // crossfade into/out of fight state (seconds)
+  cycleCrossfade: 0.25,   // crossfade between Jab Cross.fbx and Fist Fight A.fbx (seconds)
   upperPitchMaxDeg: 22,   // max upper-body tilt up/down toward cursor height
   upperPitchRate: 9.0     // smooth damping rate for upper-body tilt
 };

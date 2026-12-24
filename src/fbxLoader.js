@@ -16,6 +16,7 @@ export const MODEL_FILES = {
   tired: 'Running Tired.fbx',
   drunk: 'Drunk Running Left Turn.fbx',
   fight: 'Jab Cross.fbx',
+  fight2: 'Fist Fight A.fbx',
   laugh: 'Laughing.fbx',
   lookBack: 'Look Over Shoulder.fbx',
   dodge: 'Dodging.fbx',
@@ -33,7 +34,8 @@ const MODEL_CANDIDATES = {
   changeDir: ['Change Direction.fbx', 'Change_Direction.fbx'],
   tired: ['Running Tired.fbx', 'Running_Tired.fbx'],
   drunk: ['Drunk Running Left Turn.fbx', 'Drunk_Running_Left_Turn.fbx'],
-  fight: ['Jab Cross.fbx', 'Jab_Cross.fbx']
+  fight: ['Jab Cross.fbx', 'Jab_Cross.fbx'],
+  fight2: ['Fist Fight A.fbx', 'Fist_Fight_A.fbx']
 };
 
 // Measure furthest forward punching-hand reach (+Z) and vertical height (+Y) in normalized character heights
@@ -139,6 +141,42 @@ function stripHipYaw(clip) {
   return clip;
 }
 
+// Remove linear hip yaw drift across a fight combo clip so punches keep facing forward (+Z)
+// while preserving the natural stance angle and quick organic punch twists.
+function removeHipYawDrift(clip) {
+  const q = new THREE.Quaternion();
+  const qCorr = new THREE.Quaternion();
+  const e = new THREE.Euler(0, 0, 0, 'YXZ');
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const dur = Math.max(clip.duration, 1e-5);
+  for (const track of clip.tracks) {
+    if (/hips\.quaternion$/i.test(track.name)) {
+      const vals = track.values;
+      const times = track.times;
+      const n = times.length;
+      if (n < 2) continue;
+      q.set(vals[0], vals[1], vals[2], vals[3]);
+      const y0 = e.setFromQuaternion(q, 'YXZ').y;
+      q.set(vals[(n - 1) * 4], vals[(n - 1) * 4 + 1], vals[(n - 1) * 4 + 2], vals[(n - 1) * 4 + 3]);
+      const yEnd = e.setFromQuaternion(q, 'YXZ').y;
+      let drift = (yEnd - y0) % (Math.PI * 2);
+      if (drift > Math.PI) drift -= Math.PI * 2;
+      if (drift < -Math.PI) drift += Math.PI * 2;
+      for (let i = 0; i < n; i++) {
+        const u = times[i] / dur;
+        q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]);
+        qCorr.setFromAxisAngle(yAxis, -drift * u);
+        q.premultiply(qCorr);
+        vals[i * 4] = q.x;
+        vals[i * 4 + 1] = q.y;
+        vals[i * 4 + 2] = q.z;
+        vals[i * 4 + 3] = q.w;
+      }
+    }
+  }
+  return clip;
+}
+
 // Ensure animation track node names match the base skeleton bone names reliably (mixamorig normalisation)
 function remapTrackNames(clip, boneNameSet) {
   const byStripped = new Map();
@@ -197,7 +235,7 @@ export async function loadMixamoAssets(onProgress) {
     : '/';
   const baseUrl = `${basePath.endsWith('/') ? basePath : `${basePath}/`}models/`;
 
-  const coreKeys = new Set(['idle2', 'run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'laugh']);
+  const coreKeys = new Set(['idle2', 'run', 'turn180', 'changeDir', 'tired', 'drunk', 'fight', 'fight2', 'laugh']);
   const entries = Object.entries(MODEL_FILES).filter(([k]) => {
     if (k === 'idle') return false;
     if (coreKeys.has(k)) return true;
@@ -341,6 +379,7 @@ export async function loadMixamoAssets(onProgress) {
       const norm = remapTrackNames(locked.clip, boneNameSet);
       const processed = norm.clip;
       if (key === 'drunk') stripHipYaw(processed);
+      if (key === 'fight2') removeHipYawDrift(processed);
       processed.name = key;
       clips[key] = processed;
       loadedFiles[key] = loadedName;
